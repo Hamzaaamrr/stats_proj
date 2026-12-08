@@ -308,6 +308,12 @@ class Runner:
         self.cfg, self.args = cfg, args
         self.session_id = session_id
         self.face_analyzer, self.detector, self.alerts = face_analyzer, detector, alerts
+        # Webcam: YOLO runs on its own thread so it never slows the camera loop.
+        # Video files keep running it frame by frame, so results stay repeatable.
+        self.background = None
+        if detector is not None and not args.video:
+            from monitor.objects import BackgroundDetector
+            self.background = BackgroundDetector(detector)
         self.objects = ObjectTracker(cfg["objects"])
         self.frame_no = 0
         self.true_label = "Normal" if args.test_mode else ""
@@ -378,7 +384,14 @@ class Runner:
         dz = self.drowsy.update(st, ear)
         ds = self.distraction.update(st, pose)
 
-        if self.detector is not None and self.frame_no % self.cfg["objects"]["every_n_frames"] == 0:
+        yolo_turn = self.frame_no % self.cfg["objects"]["every_n_frames"] == 0
+        if self.background is not None:
+            found = self.background.poll()  # newest finished YOLO run, if any
+            if found is not None:
+                self.objects.update(found, face.bbox if face else None)
+            if yolo_turn:
+                self.background.submit(frame)  # skipped if YOLO is still busy
+        elif self.detector is not None and yolo_turn:
             self.objects.update(self.detector.detect(frame), face.bbox if face else None)
         self.frame_no += 1
         obj = self.objects.last
@@ -471,6 +484,8 @@ class Runner:
         self._last_wall = now
 
     def finish(self):
+        if getattr(self, "background", None) is not None:
+            self.background.close()
         if self.logger is None:
             if self.args.test_mode:
                 print("Test mode session ended; nothing was saved.")

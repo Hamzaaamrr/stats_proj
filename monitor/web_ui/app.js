@@ -37,7 +37,13 @@
     objects: byId("objectDetection"),
     audio: byId("audioAlerts"),
     trueLabelField: byId("trueLabelField"),
-    trueLabel: byId("trueLabel"),
+    trueLabelButtons: byId("trueLabelButtons"),
+    pageTitle: byId("pageTitle"),
+    navLiveDot: byId("navLiveDot"),
+    sessionChip: byId("sessionChip"),
+    topStart: byId("topStart"),
+    topStop: byId("topStop"),
+    detailStats: byId("detailStats"),
     formError: byId("formError"),
     historyCount: byId("historyCount"),
     historyRows: byId("historyRows"),
@@ -61,6 +67,42 @@
   let streamSession = "";
   let polling = false;
   let refreshedFinishedSession = "";
+  let watchedSession = ""; // session that was running while this page was open
+  let firstStatus = true;
+  let trueLabel = "Normal";
+  let detailSession = "";
+
+  // ---------- pages ----------
+  const PAGES = { start: "New session", live: "Live view", sessions: "Sessions", stats: "Statistics" };
+
+  function currentRoute() {
+    const route = (location.hash.match(/^#\/(\w+)/) || [])[1];
+    return PAGES[route] ? route : "start";
+  }
+
+  let shownRoute = "";
+
+  function showRoute() {
+    const route = currentRoute();
+    if (route !== shownRoute) window.scrollTo({ top: 0 });
+    shownRoute = route;
+    document.querySelectorAll("[data-page]").forEach((page) => {
+      page.hidden = page.dataset.page !== route;
+    });
+    document.querySelectorAll(".nav-link").forEach((link) => {
+      if (link.dataset.route === route) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+    ui.pageTitle.textContent = PAGES[route];
+    ui.topStart.hidden = running || route === "start";
+    document.title = `${PAGES[route]} | Driver Monitor`;
+    document.dispatchEvent(new CustomEvent("page-shown", { detail: { route } }));
+  }
+
+  function goTo(route) {
+    if (currentRoute() === route && location.hash) showRoute();
+    else location.hash = `#/${route}`;
+  }
   const historyLimit = 25;
   let historyOffset = 0;
   let historyTotal = 0;
@@ -112,7 +154,30 @@
     ui.form.querySelectorAll("input, select, button").forEach((element) => {
       element.disabled = active;
     });
-    ui.trueLabel.disabled = active || !ui.testMode.checked;
+    byId("emptyTitle").textContent = active ? "Opening the camera..." : "No drive in progress";
+    byId("emptyText").textContent = active
+      ? "Loading the detection models. This can take a few seconds."
+      : "Set up a session to turn the camera on.";
+    byId("emptyAction").hidden = active;
+    ui.topStart.hidden = active || currentRoute() === "start";
+    ui.topStop.hidden = !active;
+    ui.navLiveDot.hidden = !active;
+    ui.sessionChip.hidden = !active;
+    updateLabelButtons();
+  }
+
+  function updateLabelButtons() {
+    ui.trueLabelField.hidden = !ui.testMode.checked;
+    ui.trueLabelButtons.querySelectorAll("button").forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.label === trueLabel));
+      button.disabled = !running;
+    });
+  }
+
+  function setTrueLabel(label) {
+    trueLabel = label;
+    updateLabelButtons();
+    if (running && ui.testMode.checked) postCommand("true_label", label);
   }
 
   function updateMetrics(metrics = {}) {
@@ -121,7 +186,9 @@
     const risk = !["Ready", "Starting", "Calibrating", "Normal"].includes(behavior);
 
     ui.behavior.textContent = behavior;
-    ui.behaviorPanel.dataset.risk = String(risk);
+    ui.behaviorPanel.dataset.state = risk
+      ? "risk"
+      : behavior === "Calibrating" ? "calibrating" : behavior === "Normal" ? "normal" : "idle";
     ui.confidence.textContent = behavior === "Calibrating"
       ? "CALIBRATING"
       : behavior === "Ready" || behavior === "Starting"
@@ -144,8 +211,11 @@
     const pitch = Number.isFinite(metrics.pitch) ? `${metrics.pitch >= 0 ? "+" : ""}${Math.round(metrics.pitch)}°` : "—";
     ui.headAngles.textContent = `Yaw ${yaw} · Pitch ${pitch}`;
     ui.fps.textContent = Number.isFinite(metrics.fps) ? `${Math.round(metrics.fps)} FPS` : "— FPS";
-    ui.mute.textContent = metrics.audio_enabled === false ? "Enable alerts" : "Mute alerts";
-    ui.trueLabel.disabled = running || !ui.testMode.checked;
+    ui.mute.textContent = metrics.audio_enabled === false ? "Turn alerts on" : "Mute alerts";
+    if (metrics.true_label && metrics.true_label !== trueLabel) {
+      trueLabel = metrics.true_label;
+      updateLabelButtons();
+    }
 
     ui.riskBanner.hidden = !risk;
     if (risk) {
@@ -159,11 +229,11 @@
     }
     ui.deleteSelected.disabled = running || selectedSessions.size === 0;
     if (data.running && data.session_id) {
-      ui.session.textContent = `SESSION ${data.session_id}`;
-    } else {
-      ui.session.textContent = "NO ACTIVE SESSION";
+      ui.session.textContent = `Session ${data.session_id}`;
+      watchedSession = data.session_id;
+      if (firstStatus && currentRoute() === "start") goTo("live");
     }
-    ui.session.parentElement.dataset.active = String(data.running);
+    firstStatus = false;
     ui.liveMessage.textContent = data.message || "Ready when you are.";
 
     if (data.has_frame && data.session_id && streamSession !== data.session_id) {
@@ -182,6 +252,11 @@
       if (data.saved && data.session_id && data.session_id !== refreshedFinishedSession) {
         refreshedFinishedSession = data.session_id;
         loadHistory();
+        // Only jump to the results for a drive that was watched on this page, not on a reload.
+        if (data.session_id === watchedSession) {
+          watchedSession = "";
+          document.dispatchEvent(new CustomEvent("session-saved", { detail: { sessionId: data.session_id } }));
+        }
       }
     }
     if (!data.has_frame && !streamSession) {
@@ -191,15 +266,15 @@
 
     if (data.error) {
       setControls(false);
-      setStatus("ERROR", "error");
+      setStatus("Error", "error");
       setError(data.error);
     } else if (data.running) {
       const behavior = data.metrics && data.metrics.behavior;
-      setStatus(behavior === "Calibrating" ? "CALIBRATING" : "MONITORING",
-        behavior === "Calibrating" ? "calibrating" : "ready");
+      setStatus(behavior === "Calibrating" ? "Calibrating" : "Monitoring",
+        behavior === "Calibrating" ? "calibrating" : "live");
       setError("");
     } else {
-      setStatus(data.finished ? (data.saved ? "SAVED" : "NOT SAVED") : "READY", "ready");
+      setStatus(data.finished ? (data.saved ? "Saved" : "Not saved") : "Ready", "ready");
       if (data.finished) {
         setControls(false);
         updateMetrics({});
@@ -252,7 +327,7 @@
     if (!items.length) {
       const row = document.createElement("tr");
       const cell = document.createElement("td");
-      cell.className = "history-empty";
+      cell.className = "table-empty";
       cell.colSpan = 9;
       cell.textContent = historyTotal ? "No sessions on this page." : "No saved sessions yet.";
       row.appendChild(cell);
@@ -352,7 +427,7 @@
       ui.historyRows.replaceChildren();
       const row = document.createElement("tr");
       const cell = document.createElement("td");
-      cell.className = "history-empty";
+      cell.className = "table-empty";
       cell.colSpan = 9;
       cell.textContent = error.message;
       row.appendChild(cell);
@@ -363,10 +438,12 @@
   }
 
   function summaryItem(label, value) {
-    const item = document.createElement("span");
-    const title = document.createElement("strong");
-    title.textContent = `${label}: `;
-    item.append(title, document.createTextNode(value || "—"));
+    const item = document.createElement("div");
+    const title = document.createElement("dt");
+    const text = document.createElement("dd");
+    title.textContent = label;
+    text.textContent = value || "—";
+    item.append(title, text);
     ui.detailSummary.appendChild(item);
   }
 
@@ -375,6 +452,7 @@
     try {
       const result = await request(`/api/history/${encodeURIComponent(sessionId)}`);
       const session = result.session;
+      detailSession = session.Session_ID;
       ui.detailTitle.textContent = `Session ${session.Session_ID}`;
       ui.detailSummary.replaceChildren();
       summaryItem("Driver", session.Driver_ID);
@@ -389,7 +467,7 @@
         const row = document.createElement("tr");
         const cell = document.createElement("td");
         cell.colSpan = 5;
-        cell.className = "history-empty";
+        cell.className = "table-empty";
         cell.textContent = "No event records for this session.";
         row.appendChild(cell);
         ui.detailEvents.appendChild(row);
@@ -445,7 +523,7 @@
       const data = await request("/api/status");
       if (!pendingStart || data.running) updateStatus(data);
     } catch (error) {
-      setStatus("OFFLINE", "error");
+      setStatus("Offline", "error");
       ui.liveMessage.textContent = error.message;
     } finally {
       polling = false;
@@ -486,9 +564,11 @@
       streamSession = "";
       ui.video.hidden = true;
       ui.empty.hidden = false;
-      setStatus("STARTING", "calibrating");
+      setStatus("Starting", "calibrating");
       ui.behavior.textContent = "Starting";
       ui.detail.textContent = "Loading models and opening camera";
+      trueLabel = "Normal";
+      goTo("live");
       await request("/api/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -500,7 +580,8 @@
     } catch (error) {
       pendingStart = false;
       setControls(false);
-      setStatus("READY", "error");
+      setStatus("Ready", "error");
+      goTo("start");
       setError(error.message);
       ui.liveMessage.textContent = "Could not start this session.";
     }
@@ -518,16 +599,31 @@
     }
   }
 
-  ui.form.addEventListener("submit", startSession);
-  ui.start.addEventListener("click", startSession);
-  ui.stop.addEventListener("click", async () => {
+  async function stopSession() {
     try {
-      await request("/api/stop", { method: "POST" });
       ui.stop.disabled = true;
-      ui.liveMessage.textContent = "Stopping safely and saving the session...";
+      ui.topStop.disabled = true;
+      await request("/api/stop", { method: "POST" });
+      ui.liveMessage.textContent = "Stopping and saving the session...";
     } catch (error) {
+      ui.stop.disabled = !running;
       setError(error.message);
+      ui.liveMessage.textContent = error.message;
+    } finally {
+      ui.topStop.disabled = false;
     }
+  }
+
+  ui.form.addEventListener("submit", startSession);
+  ui.stop.addEventListener("click", stopSession);
+  ui.topStop.addEventListener("click", stopSession);
+  window.addEventListener("hashchange", showRoute);
+  ui.trueLabelButtons.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-label]");
+    if (button && !button.disabled) setTrueLabel(button.dataset.label);
+  });
+  ui.detailStats.addEventListener("click", () => {
+    document.dispatchEvent(new CustomEvent("show-session-stats", { detail: { sessionId: detailSession } }));
   });
   ui.recalibrate.addEventListener("click", () => postCommand("recalibrate"));
   ui.mute.addEventListener("click", () => postCommand("toggle_audio"));
@@ -536,31 +632,26 @@
       ? ui.file.files[0].name
       : defaults.video
         ? `Command-line video: ${defaults.video.split(/[\\/]/).pop()}`
-        : "Optional · MP4, MOV, AVI or MKV · max 512 MB";
+        : "Optional. MP4, MOV, AVI or MKV, up to 512 MB.";
   });
-  ui.testMode.addEventListener("change", () => {
-    ui.trueLabelField.hidden = !ui.testMode.checked;
-    ui.trueLabel.disabled = running || !ui.testMode.checked;
-  });
-  ui.trueLabel.addEventListener("change", () => {
-    if (running && ui.testMode.checked) postCommand("true_label", ui.trueLabel.value);
-  });
+  ui.testMode.addEventListener("change", updateLabelButtons);
 
   document.addEventListener("keydown", (event) => {
     if (event.target.matches("input, select, textarea")) return;
     if (event.key === "Escape" || event.key.toLowerCase() === "q") {
-      if (running) ui.stop.click();
+      if (running) stopSession();
     } else if (event.key.toLowerCase() === "c" && running) {
       postCommand("recalibrate");
     } else if (event.key.toLowerCase() === "m" && running) {
       postCommand("toggle_audio");
     } else if (/^[0-5]$/.test(event.key) && running && ui.testMode.checked) {
-      ui.trueLabel.value = ["Normal", "Drowsy", "Distracted", "Using Phone", "Eating", "Drinking"][Number(event.key)];
-      postCommand("true_label", ui.trueLabel.value);
+      setTrueLabel(["Normal", "Drowsy", "Distracted", "Using Phone", "Eating", "Drinking"][Number(event.key)]);
     }
   });
 
-  ui.trueLabelField.hidden = !ui.testMode.checked;
+  if (!location.hash) history.replaceState(null, "", "#/start");
+  showRoute();
+  updateLabelButtons();
   ui.refreshHistory.addEventListener("click", () => loadHistory());
   ui.deleteSelected.addEventListener("click", deleteSelectedSessions);
   ui.previousPage.addEventListener("click", () => {

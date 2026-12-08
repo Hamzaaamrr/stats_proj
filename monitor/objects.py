@@ -11,6 +11,7 @@ including "cell phone", "cup", "bottle" and many foods. We group them:
 reacting to a single wrong frame, an object must show up in most of the recent
 YOLO runs (e.g. 60% of the last 15) before it counts.
 """
+import threading
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -47,16 +48,24 @@ class ObjectDetector:
     """Wraps YOLO and keeps only the classes we care about."""
 
     def __init__(self, cfg):
+        import numpy as np
+        import torch
         from ultralytics import YOLO  # imported here so tests can run without loading torch
         self.cfg = cfg
         self.model = YOLO(cfg["model"])
         self.name_to_group = {n: g for g, names in cfg["classes"].items() for n in names}
         self.class_ids = [i for i, n in self.model.names.items() if n in self.name_to_group]
         self.min_conf = min(cfg["conf"].values())
+        # Use the NVIDIA GPU when PyTorch can see one, otherwise the CPU.
+        self.device = 0 if torch.cuda.is_available() else "cpu"
+        self.device_name = torch.cuda.get_device_name(0) if self.device == 0 else "CPU"
+        print(f"Object detection runs on: {self.device_name}")
+        # Warm up now, so the first frames of the drive don't stall while the GPU starts.
+        self.detect(np.zeros((480, 640, 3), dtype=np.uint8))
 
     def detect(self, frame):
         res = self.model.predict(frame, imgsz=self.cfg["imgsz"], conf=self.min_conf,
-                                 classes=self.class_ids, verbose=False)[0]
+                                 classes=self.class_ids, device=self.device, verbose=False)[0]
         out = []
         for box, cls, conf in zip(res.boxes.xyxy.tolist(), res.boxes.cls.tolist(),
                                   res.boxes.conf.tolist()):
@@ -65,6 +74,61 @@ class ObjectDetector:
             if conf >= self.cfg["conf"][group]:
                 out.append(Detection(name, group, float(conf), tuple(box)))
         return out
+
+
+class BackgroundDetector:
+    """Runs YOLO on its own thread so the camera/face loop never waits for it.
+
+    submit() hands over a frame only when YOLO is free; poll() returns the
+    newest finished result once (or None if nothing new is ready yet).
+    """
+
+    def __init__(self, detector):
+        self.detector = detector
+        self._lock = threading.Condition()
+        self._frame = None
+        self._result = None
+        self._busy = False
+        self._stopped = False
+        self._thread = threading.Thread(target=self._work, name="yolo", daemon=True)
+        self._thread.start()
+
+    def submit(self, frame):
+        with self._lock:
+            if self._busy or self._stopped:
+                return False
+            self._frame = frame.copy()
+            self._busy = True
+            self._lock.notify()
+            return True
+
+    def poll(self):
+        with self._lock:
+            result, self._result = self._result, None
+            return result
+
+    def close(self):
+        with self._lock:
+            self._stopped = True
+            self._lock.notify()
+        self._thread.join(timeout=2)
+
+    def _work(self):
+        while True:
+            with self._lock:
+                while self._frame is None and not self._stopped:
+                    self._lock.wait()
+                if self._stopped:
+                    return
+                frame, self._frame = self._frame, None
+            try:
+                result = self.detector.detect(frame)
+            except Exception as exc:  # keep the drive going even if one YOLO run fails
+                print(f"Object detection failed on one frame: {exc}")
+                result = []
+            with self._lock:
+                self._result = result
+                self._busy = False
 
 
 class ObjectTracker:

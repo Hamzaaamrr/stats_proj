@@ -125,10 +125,11 @@ def test_dashboard_is_served_with_local_privacy_headers(client):
     test_client, _workers = client
     response = test_client.get("/")
     assert response.status_code == 200
-    assert b"THIS DEVICE ONLY" in response.data
+    assert b"stay on this computer" in response.data
     assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
     assert test_client.get("/assets/app.css").status_code == 200
     assert test_client.get("/assets/app.js").status_code == 200
+    assert test_client.get("/assets/stats.js").status_code == 200
 
 
 def test_web_app_rejects_non_local_hosts(client):

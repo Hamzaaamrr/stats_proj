@@ -2,6 +2,7 @@
 import csv
 import os
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -24,6 +25,62 @@ HISTORY_FILES = (
     ("events.csv", EVENT_FIELDS),
     ("samples.csv", SAMPLE_FIELDS),
 )
+
+
+class StatsRunner:
+    """Runs the R analysis (R_Stats/Run_all.R) and serves its CSV results."""
+
+    def __init__(self, stats_dir):
+        self.stats_dir = Path(stats_dir)
+        self.output_dir = self.stats_dir / "output"
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def find_rscript():
+        found = shutil.which("Rscript")
+        if found:
+            return found
+        for root in (os.environ.get("ProgramFiles", r"C:\Program Files"),
+                     os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
+            candidates = sorted(Path(root, "R").glob("R-*/bin/Rscript.exe"),
+                                key=lambda p: [int(n) if n.isdigit() else n
+                                               for n in p.parent.parent.name[2:].split(".")])
+            if candidates:
+                return str(candidates[-1])
+        return None
+
+    def results(self):
+        tables = {}
+        updated = None
+        if self.output_dir.is_dir():
+            for path in sorted(self.output_dir.glob("*.csv")):
+                with path.open(newline="", encoding="utf-8-sig") as handle:
+                    tables[path.stem] = list(csv.DictReader(handle))
+                modified = path.stat().st_mtime
+                updated = modified if updated is None else max(updated, modified)
+        return {
+            "tables": tables,
+            "updated": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(updated)) if updated else None,
+            "r_available": self.find_rscript() is not None,
+        }
+
+    def run(self, timeout=120):
+        rscript = self.find_rscript()
+        if rscript is None:
+            raise RuntimeError("R was not found. Install R or add Rscript to PATH.")
+        if not self._lock.acquire(blocking=False):
+            raise RuntimeError("The analysis is already running.")
+        try:
+            completed = subprocess.run(
+                [rscript, "--vanilla", "Run_all.R"], cwd=str(self.stats_dir),
+                capture_output=True, text=True, errors="replace", timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("The R analysis took too long and was stopped.") from exc
+        finally:
+            self._lock.release()
+        if completed.returncode != 0:
+            lines = [line for line in completed.stderr.splitlines() if line.strip()]
+            raise RuntimeError("R stopped with an error: " + " ".join(lines[-4:]))
 
 
 class SessionHistory:
@@ -327,6 +384,7 @@ def create_app(worker_factory, defaults=None, initial_video="", data_dir=None):
         data_dir = os.path.join(os.path.dirname(__file__), "..", "data")
     controller = WebSessionController(worker_factory, data_dir, initial_video)
     app.extensions["monitor_controller"] = controller
+    stats = StatsRunner(Path(__file__).resolve().parent.parent / "R_Stats")
     defaults = defaults or {}
 
     @app.after_request
@@ -404,6 +462,18 @@ def create_app(worker_factory, defaults=None, initial_video="", data_dir=None):
         except RuntimeError as exc:
             return jsonify(error=str(exc)), 409
         return jsonify(result)
+
+    @app.get("/api/stats")
+    def stats_results():
+        return jsonify(stats.results())
+
+    @app.post("/api/stats/run")
+    def stats_run():
+        try:
+            stats.run()
+        except RuntimeError as exc:
+            return jsonify(error=str(exc)), 409
+        return jsonify(stats.results())
 
     @app.post("/api/upload-video")
     def upload_video():

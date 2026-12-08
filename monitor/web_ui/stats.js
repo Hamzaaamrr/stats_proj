@@ -1,0 +1,728 @@
+// Statistics panel: draws the tables that the R files save in R_Stats/output.
+(() => {
+  const byId = (id) => document.getElementById(id);
+  const ui = {
+    panel: byId("statsPanel"),
+    grid: byId("statsGrid"),
+    run: byId("runAnalysis"),
+    updated: byId("statsUpdated"),
+    session: byId("statsSession"),
+    error: byId("statsError"),
+    tip: byId("chartTooltip"),
+    banner: byId("statsBanner"),
+    bannerText: byId("statsBannerText"),
+    showAll: byId("statsShowAll"),
+  };
+  if (!ui.panel) return;
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const BEHAVIORS = ["Normal", "Drowsy", "Using Phone", "Distracted", "Drinking", "Eating"];
+  // Colors follow the behavior everywhere (validated for color-blind separation on a white card).
+  const COLORS = {
+    Normal: "#8b93a7", Drowsy: "#257de0", "Using Phone": "#f47230",
+    Distracted: "#00b894", Drinking: "#f2a600", Eating: "#ee7fac",
+  };
+  const BANDS = { Low: "#0aac23", Medium: "#fbb315", High: "#dc3c3d" };
+  const SERIES_A = "#257de0";
+  const SERIES_B = "#f47230";
+
+  let data = { tables: {} };
+  const state = {
+    freq: { measure: "time", unit: "percent" },
+    unsafe: { hidden: new Set() },
+    timeShare: { hidden: new Set(), sort: "session" },
+    durations: { metric: "events", hidden: new Set() },
+    comparison: { hidden: new Set(), sort: "risk" },
+    risk: { sort: "risk" },
+    accuracy: { hidden: new Set() },
+  };
+
+  // ---------- small helpers ----------
+  const num = (value) => {
+    if (value === "" || value == null || value === "NA") return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  };
+  const fmt = (value, digits = 1) => (value == null ? "—" : Number(value.toFixed(digits)).toString());
+  const table = (name) => data.tables[name] || [];
+  const selectedSession = () => ui.session.value;
+  const bySession = (rows, key = "Session") => (selectedSession()
+    ? rows.filter((row) => row[key] === selectedSession())
+    : rows);
+
+  function el(tag, attrs = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (key === "text") node.textContent = value;
+      else if (key === "class") node.className = value;
+      else node.setAttribute(key, value);
+    }
+    for (const child of [].concat(children)) if (child) node.append(child);
+    return node;
+  }
+
+  function svgEl(tag, attrs = {}) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    return node;
+  }
+
+  function svgText(x, y, text, cls, anchor = "middle") {
+    const node = svgEl("text", { x, y, class: cls, "text-anchor": anchor });
+    node.textContent = text;
+    return node;
+  }
+
+  // Bar with rounded top (data end) and flat bottom (baseline).
+  function barPath(x, y, w, h, r = 3) {
+    if (h <= 0) return `M${x},${y}h${w}`;
+    const rr = Math.min(r, w / 2, h);
+    return `M${x},${y + h}V${y + rr}Q${x},${y} ${x + rr},${y}H${x + w - rr}Q${x + w},${y} ${x + w},${y + rr}V${y + h}Z`;
+  }
+
+  function niceScale(max) {
+    if (!(max > 0)) max = 1;
+    const raw = max / 4;
+    const mag = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+    return { max: Math.ceil(max / step - 1e-9) * step, step };
+  }
+
+  // ---------- tooltip ----------
+  function showTip(event, lines, anchor) {
+    ui.tip.replaceChildren();
+    lines.forEach((line, index) => {
+      ui.tip.append(el(index === 0 ? "strong" : "span", { text: line }));
+    });
+    ui.tip.hidden = false;
+    const panelBox = ui.panel.getBoundingClientRect();
+    let x;
+    let y;
+    if (event && event.clientX) {
+      x = event.clientX - panelBox.left;
+      y = event.clientY - panelBox.top;
+    } else {
+      const box = anchor.getBoundingClientRect();
+      x = box.left + box.width / 2 - panelBox.left;
+      y = box.top - panelBox.top;
+    }
+    const tipBox = ui.tip.getBoundingClientRect();
+    const left = Math.min(Math.max(8, x + 14), panelBox.width - tipBox.width - 8);
+    const top = Math.max(8, y - tipBox.height - 12);
+    ui.tip.style.left = `${left}px`;
+    ui.tip.style.top = `${top}px`;
+  }
+
+  function hideTip() {
+    ui.tip.hidden = true;
+  }
+
+  // Hover / keyboard focus on a hit area shows the tooltip and highlights its mark.
+  function bindHover(hit, mark, lines) {
+    hit.setAttribute("tabindex", "0");
+    hit.setAttribute("aria-label", lines.join(", "));
+    const on = (event) => {
+      if (mark) mark.classList.add("is-active");
+      showTip(event, lines, hit);
+    };
+    const off = () => {
+      if (mark) mark.classList.remove("is-active");
+      hideTip();
+    };
+    hit.addEventListener("mouseenter", on);
+    hit.addEventListener("mousemove", on);
+    hit.addEventListener("mouseleave", off);
+    hit.addEventListener("focus", on);
+    hit.addEventListener("blur", off);
+  }
+
+  // ---------- charts ----------
+  const W = 560;
+  const H = 250;
+  const M = { t: 18, r: 14, b: 38, l: 48 };
+
+  function axes(svg, scale, yTitle, format, right = M.r) {
+    const ph = H - M.t - M.b;
+    const y = (v) => M.t + ph - (v / scale.max) * ph;
+    for (let v = 0; v <= scale.max + 1e-9; v += scale.step) {
+      svg.append(svgEl("line", { x1: M.l, x2: W - right, y1: y(v), y2: y(v), class: v === 0 ? "chart-base" : "chart-grid" }));
+      svg.append(svgText(M.l - 8, y(v) + 3.5, format ? format(v) : fmt(v, 2), "chart-tick", "end"));
+    }
+    if (yTitle) {
+      const title = svgText(0, 0, yTitle, "chart-axis-title");
+      title.setAttribute("transform", `translate(12 ${M.t + ph / 2}) rotate(-90)`);
+      svg.append(title);
+    }
+    return y;
+  }
+
+  /*
+   * Bar chart: categories on x, one or more series.
+   * series: [{ name, color, values, colors? (per category) }]
+   */
+  function barChart(o) {
+    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": o.label });
+    const visible = o.series.filter((s) => !(o.hidden && o.hidden.has(s.name)));
+    let max = 0;
+    o.categories.forEach((_, i) => {
+      if (o.stacked) max = Math.max(max, visible.reduce((sum, s) => sum + (s.values[i] || 0), 0));
+      else visible.forEach((s) => { max = Math.max(max, s.values[i] || 0); });
+    });
+    (o.refLines || []).forEach((ref) => { max = Math.max(max, ref.y); });
+    const scale = o.yMax ? { max: o.yMax, step: o.yStep || o.yMax / 4 } : niceScale(max);
+    const right = o.refLines ? 84 : M.r; // room for the reference-line labels
+    const y = axes(svg, scale, o.yTitle, o.tickFormat, right);
+    const pw = W - M.l - right;
+    const band = pw / Math.max(1, o.categories.length);
+    const marks = svgEl("g", { class: "chart-marks" });
+    const hits = svgEl("g");
+
+    o.categories.forEach((category, i) => {
+      const x0 = M.l + i * band;
+      svg.append(svgText(x0 + band / 2, H - M.b + 16, category, "chart-tick"));
+      if (o.stacked) {
+        const w = Math.min(band * 0.56, 70);
+        const x = x0 + (band - w) / 2;
+        let acc = 0;
+        const parts = visible.map((s) => ({ s, v: s.values[i] || 0 })).filter((p) => p.v > 0);
+        parts.forEach((part, k) => {
+          const top = y(acc + part.v);
+          const bottom = y(acc);
+          acc += part.v;
+          const last = k === parts.length - 1;
+          const mark = svgEl("path", {
+            d: last ? barPath(x, top, w, bottom - top) : `M${x},${top}h${w}V${bottom}H${x}Z`,
+            fill: part.s.color, class: "chart-mark chart-segment",
+          });
+          marks.append(mark);
+          const hit = svgEl("rect", { x, y: top, width: w, height: Math.max(bottom - top, 1), class: "chart-hit" });
+          bindHover(hit, mark, o.tooltip(category, part.s, part.v, i));
+          hits.append(hit);
+        });
+        if (o.totalLabels && parts.length) {
+          svg.append(svgText(x + w / 2, y(acc) - 6, o.totalLabels(acc, i), "chart-value"));
+        }
+      } else {
+        const n = Math.max(1, visible.length);
+        const w = Math.min((band * 0.74 - 3 * (n - 1)) / n, n === 1 ? 54 : 34);
+        let x = x0 + (band - (w * n + 3 * (n - 1))) / 2;
+        visible.forEach((s) => {
+          const v = s.values[i];
+          if (v != null) {
+            const color = s.colors ? s.colors[i] : s.color;
+            const mark = svgEl("path", { d: barPath(x, y(v), w, y(0) - y(v)), fill: color, class: "chart-mark" });
+            marks.append(mark);
+            if (o.valueLabels) svg.append(svgText(x + w / 2, y(v) - 6, o.valueLabels(v, i), "chart-value"));
+            const hit = svgEl("rect", { x: x - 1.5, y: M.t, width: w + 3, height: H - M.t - M.b, class: "chart-hit" });
+            bindHover(hit, mark, o.tooltip(category, s, v, i));
+            hits.append(hit);
+          }
+          x += w + 3;
+        });
+      }
+    });
+
+    svg.append(marks);
+    (o.refLines || []).forEach((ref) => {
+      svg.append(svgEl("line", { x1: M.l, x2: W - right, y1: y(ref.y), y2: y(ref.y), class: "chart-ref" }));
+      svg.append(svgText(W - right + 6, y(ref.y) + 3, ref.label, "chart-ref-label", "start"));
+    });
+    svg.append(hits);
+    return svg;
+  }
+
+  function boxChart(rows) {
+    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": "Confidence boxplot per behavior" });
+    const y = axes(svg, { max: 1, step: 0.25 }, "Confidence (0–1)", (v) => v.toFixed(2));
+    const band = (W - M.l - M.r) / Math.max(1, rows.length);
+    const hits = svgEl("g");
+    rows.forEach((row, i) => {
+      const cx = M.l + band * i + band / 2;
+      const w = Math.min(band * 0.42, 46);
+      const color = COLORS[row.Behavior] || SERIES_A;
+      const g = svgEl("g", { class: "chart-mark" });
+      g.append(svgEl("line", { x1: cx, x2: cx, y1: y(num(row.Max)), y2: y(num(row.Min)), stroke: color, class: "box-whisker" }));
+      g.append(svgEl("line", { x1: cx - w / 4, x2: cx + w / 4, y1: y(num(row.Max)), y2: y(num(row.Max)), stroke: color, class: "box-whisker" }));
+      g.append(svgEl("line", { x1: cx - w / 4, x2: cx + w / 4, y1: y(num(row.Min)), y2: y(num(row.Min)), stroke: color, class: "box-whisker" }));
+      const top = y(num(row.Q3));
+      g.append(svgEl("rect", { x: cx - w / 2, y: top, width: w, height: Math.max(y(num(row.Q1)) - top, 2), rx: 3, fill: color, class: "box-body" }));
+      g.append(svgEl("line", { x1: cx - w / 2, x2: cx + w / 2, y1: y(num(row.Median)), y2: y(num(row.Median)), class: "box-median" }));
+      g.append(svgEl("circle", { cx, cy: y(num(row.Mean)), r: 3.5, class: "box-mean" }));
+      svg.append(g);
+      svg.append(svgText(cx, H - M.b + 16, row.Behavior, "chart-tick"));
+      const hit = svgEl("rect", { x: cx - band / 2 + 4, y: M.t, width: band - 8, height: H - M.t - M.b, class: "chart-hit" });
+      bindHover(hit, g, [
+        `${row.Behavior} · ${row.Events} events`,
+        `Mean ${row.Mean} · Median ${row.Median}`,
+        `Middle 50%: ${row.Q1} – ${row.Q3}`,
+        `Range: ${row.Min} – ${row.Max} · SD ${row.SD}`,
+      ]);
+      hits.append(hit);
+    });
+    svg.append(hits);
+    return svg;
+  }
+
+  function heatmap(matrixRows) {
+    const size = 300;
+    const left = 88;
+    const top = 28;
+    const cell = (size - 10) / BEHAVIORS.length;
+    const svg = svgEl("svg", { viewBox: `0 0 ${left + size} ${top + size + 10}`, class: "chart chart-square", role: "img", "aria-label": "Confusion matrix" });
+    svg.append(svgText(left + (size - 10) / 2, 12, "App said →", "chart-axis-title"));
+    const hits = svgEl("g");
+    BEHAVIORS.forEach((real, r) => {
+      const row = matrixRows.find((item) => item.Real === real) || {};
+      const total = BEHAVIORS.reduce((sum, b) => sum + (num(row[b]) || 0), 0);
+      svg.append(svgText(left - 8, top + r * cell + cell / 2 + 3.5, real, "chart-tick", "end"));
+      BEHAVIORS.forEach((said, c) => {
+        if (r === 0) svg.append(svgText(left + c * cell + cell / 2, top - 5, said.replace("Using ", ""), "chart-tick chart-tick-small"));
+        const count = num(row[said]) || 0;
+        const share = total ? count / total : null;
+        const rect = svgEl("rect", {
+          x: left + c * cell + 1, y: top + r * cell + 1, width: cell - 2, height: cell - 2, rx: 4,
+          fill: share == null ? "#f0f1f7" : SERIES_A,
+          "fill-opacity": share == null ? 1 : 0.1 + 0.9 * share,
+          class: `chart-mark${r === c ? " heat-diagonal" : ""}`,
+        });
+        svg.append(rect);
+        svg.append(svgText(left + c * cell + cell / 2, top + r * cell + cell / 2 + 4,
+          share == null ? "–" : `${Math.round(share * 100)}`, share != null && share > 0.55 ? "heat-label heat-label-dark" : "heat-label"));
+        bindHover(rect, rect, [
+          `Really ${real} → app said ${said}`,
+          share == null ? "This behavior was never acted out" : `${count} s · ${fmt(share * 100)}% of real ${real}`,
+        ]);
+      });
+    });
+    svg.append(hits);
+    return svg;
+  }
+
+  // ---------- card pieces ----------
+  function segmented(options, current, onChange, label) {
+    const group = el("div", { class: "seg", role: "group", "aria-label": label });
+    options.forEach(([value, text]) => {
+      const button = el("button", { type: "button", text, "aria-pressed": String(value === current) });
+      button.addEventListener("click", () => onChange(value));
+      group.append(button);
+    });
+    return group;
+  }
+
+  function legend(series, hidden, onToggle) {
+    const box = el("div", { class: "legend" });
+    series.forEach((s) => {
+      const button = el("button", { type: "button", "aria-pressed": String(!hidden.has(s.name)), title: "Click to hide or show" }, [
+        el("span", { class: "swatch" }), document.createTextNode(s.name),
+      ]);
+      button.firstChild.style.background = s.color;
+      button.addEventListener("click", () => {
+        if (hidden.has(s.name)) hidden.delete(s.name);
+        else if (hidden.size < series.length - 1) hidden.add(s.name);
+        onToggle();
+      });
+      box.append(button);
+    });
+    return box;
+  }
+
+  function rTable(rows, caption) {
+    if (!rows.length) return null;
+    const columns = Object.keys(rows[0]);
+    const tableNode = el("table", { class: "data-table" });
+    tableNode.append(el("thead", {}, el("tr", {}, columns.map((c) => el("th", { text: c.replace(/_/g, " ") })))));
+    const body = el("tbody");
+    rows.forEach((row) => body.append(el("tr", {}, columns.map((c) => el("td", { text: row[c] === "NA" ? "—" : row[c] })))));
+    tableNode.append(body);
+    return el("details", { class: "stat-details" }, [
+      el("summary", { text: caption || "Show R table" }),
+      el("div", { class: "table-card" }, tableNode),
+    ]);
+  }
+
+  function card(def) {
+    const head = el("div", { class: "stat-card-head" }, [
+      el("div", {}, [
+        el("h3", { text: def.title }),
+        el("p", { class: "stat-source", text: `From ${def.source}${def.filtered && selectedSession() ? `, showing ${selectedSession()} only` : ""}` }),
+      ]),
+      def.controls ? el("div", { class: "stat-controls" }, def.controls) : null,
+    ]);
+    return el("article", { class: `stat-card${def.wide ? " stat-card-wide" : ""}` }, [
+      head, def.tiles || null, def.legend || null, def.body, def.note ? el("p", { class: "stat-note", text: def.note }) : null, def.table || null,
+    ]);
+  }
+
+  function empty(text) {
+    return el("div", { class: "stat-empty" }, [el("strong", { text: "Nothing to show yet" }), el("span", { text })]);
+  }
+
+  function tiles(items) {
+    return el("div", { class: "stat-tiles" }, items.map(([label, value, extra]) => el("div", { class: "stat-tile" }, [
+      el("span", { text: label }), el("strong", { text: value }), extra ? el("small", { text: extra }) : null,
+    ])));
+  }
+
+  function sortControl(key, rerender) {
+    return segmented([["risk", "Riskiest first"], ["session", "Session order"]], state[key].sort,
+      (value) => { state[key].sort = value; rerender(); }, "Sort");
+  }
+
+  // ---------- the cards ----------
+  function frequencyCard() {
+    const rows = table("stat1_frequency");
+    const s = state.freq;
+    const controls = [
+      segmented([["events", "Events"], ["time", "Time"]], s.measure, (v) => { s.measure = v; render(); }, "Measure"),
+      segmented([["percent", "%"], ["count", s.measure === "time" ? "Seconds" : "Count"]], s.unit, (v) => { s.unit = v; render(); }, "Unit"),
+    ];
+    if (!rows.length) return card({ title: "Behavior frequency", source: "Stat1_frequency.R", controls, body: empty("Run the analysis.") });
+    const key = s.measure === "events"
+      ? (s.unit === "percent" ? "Events_Percent" : "Events")
+      : (s.unit === "percent" ? "Time_Percent" : "Seconds");
+    const unitText = s.unit === "percent" ? "%" : (s.measure === "time" ? " s" : "");
+    const yTitle = s.measure === "events"
+      ? (s.unit === "percent" ? "% of all events" : "Number of events")
+      : (s.unit === "percent" ? "% of driving time" : "Seconds");
+    const risky = rows.filter((r) => r.Behavior !== "Normal");
+    const topEvents = risky.reduce((a, b) => (num(b.Events) > num(a.Events) ? b : a));
+    const topTime = risky.reduce((a, b) => (num(b.Seconds) > num(a.Seconds) ? b : a));
+    return card({
+      title: "Behavior frequency", source: "Stat1_frequency.R", controls,
+      body: barChart({
+        label: "Behavior frequency",
+        categories: rows.map((r) => r.Behavior),
+        series: [{ name: yTitle, values: rows.map((r) => num(r[key])), colors: rows.map((r) => COLORS[r.Behavior]) }],
+        yTitle,
+        valueLabels: (v) => `${fmt(v)}${unitText}`,
+        tooltip: (cat, _s, v, i) => [cat, `${rows[i].Events} events (${rows[i].Events_Percent}%)`, `${rows[i].Seconds} s of driving (${rows[i].Time_Percent}%)`],
+      }),
+      note: `Most frequent risky behavior: ${topEvents.Behavior} (${topEvents.Events} events). Most time: ${topTime.Behavior} (${topTime.Time_Percent}% of driving).`,
+      table: rTable(rows),
+    });
+  }
+
+  function unsafeCard() {
+    const rows = bySession(table("stat1_unsafe_activities"));
+    const names = ["Using Phone", "Eating", "Drinking"];
+    if (!rows.length) return card({ title: "Phone, eating & drinking", source: "Stat1_frequency.R (part C)", filtered: true, body: empty("Run the analysis.") });
+    const series = names.map((name) => ({ name, color: COLORS[name], values: rows.map((r) => num(r[name])) }));
+    const totals = names.map((name) => `${name.replace("Using ", "")} ${rows.reduce((sum, r) => sum + (num(r[name]) || 0), 0)}`);
+    return card({
+      title: "Phone, eating & drinking", source: "Stat1_frequency.R (part C)", filtered: true,
+      legend: legend(series, state.unsafe.hidden, render),
+      body: barChart({
+        label: "Phone, eating and drinking events per session",
+        categories: rows.map((r) => r.Session), series, hidden: state.unsafe.hidden, yTitle: "Events",
+        tooltip: (cat, s, v) => [`${cat} · ${s.name}`, `${v} event${v === 1 ? "" : "s"}`],
+      }),
+      note: `Totals: ${totals.join(" · ")}.`,
+      table: rTable(rows),
+    });
+  }
+
+  function timeShareCard() {
+    let rows = bySession(table("stat2_time_per_session"));
+    if (!rows.length) return card({ title: "Time per session", source: "Stat2_time_per_session.R", filtered: true, body: empty("Run the analysis.") });
+    if (state.timeShare.sort === "risk") rows = [...rows].sort((a, b) => num(b.Risky) - num(a.Risky));
+    const series = BEHAVIORS.map((name) => ({ name, color: COLORS[name], values: rows.map((r) => num(r[name])) }));
+    const worst = rows.reduce((a, b) => (num(b.Risky) > num(a.Risky) ? b : a));
+    return card({
+      title: "Time per session", source: "Stat2_time_per_session.R", filtered: true,
+      controls: [sortControl("timeShare", render)],
+      legend: legend(series, state.timeShare.hidden, render),
+      body: barChart({
+        label: "Percent of time in each behavior per session",
+        categories: rows.map((r) => r.Session), series, hidden: state.timeShare.hidden, stacked: true,
+        yTitle: "% of session time", tickFormat: (v) => `${v}%`,
+        totalLabels: (_total, i) => `${rows[i].Risky}% risky`,
+        tooltip: (cat, s, v) => [`${cat} · ${s.name}`, `${fmt(v)}% of the session`],
+      }),
+      note: `Riskiest session: ${worst.Session} (${worst.Risky}% of the time was not Normal). Click Normal in the legend to hide it.`,
+      table: rTable(rows),
+    });
+  }
+
+  function durationsCard() {
+    const rows = bySession(table("stat3_durations"));
+    const s = state.durations;
+    const metrics = { events: ["Events", "Events"], total: ["Total_s", "Total seconds"], mean: ["Mean_s", "Mean seconds"], longest: ["Longest_s", "Longest (s)"] };
+    const controls = [segmented([["events", "Count"], ["total", "Total"], ["mean", "Mean"], ["longest", "Longest"]], s.metric,
+      (v) => { s.metric = v; render(); }, "Metric")];
+    if (!rows.length) return card({ title: "Drowsy & distracted events", source: "Stat3_durations.R", filtered: true, controls, body: empty("No drowsy or distracted events for this selection.") });
+    const [suffix, yTitle] = metrics[s.metric];
+    const series = ["Drowsy", "Distracted"].map((name) => ({ name, color: COLORS[name], values: rows.map((r) => num(r[`${name}_${suffix}`])) }));
+    let longest = { v: -1 };
+    rows.forEach((r) => ["Drowsy", "Distracted"].forEach((b) => {
+      const v = num(r[`${b}_Longest_s`]);
+      if (v != null && v > longest.v) longest = { v, b, session: r.Session };
+    }));
+    return card({
+      title: "Drowsy & distracted events", source: "Stat3_durations.R", filtered: true, controls,
+      legend: legend(series, s.hidden, render),
+      body: barChart({
+        label: "Drowsy and distracted events per session",
+        categories: rows.map((r) => r.Session), series, hidden: s.hidden, yTitle,
+        tooltip: (cat, ser, _v, i) => {
+          const r = rows[i];
+          const b = ser.name;
+          return [`${cat} · ${b}`, `${r[`${b}_Events`]} events · ${r[`${b}_Total_s`]} s in total`,
+            `Mean ${fmt(num(r[`${b}_Mean_s`]))} s · Median ${fmt(num(r[`${b}_Median_s`]))} s`, `Longest ${fmt(num(r[`${b}_Longest_s`]))} s`];
+        },
+      }),
+      note: longest.v >= 0
+        ? `Longest episode: ${longest.b} for ${fmt(longest.v)} s in ${longest.session}. When the mean is much bigger than the median, a few long episodes pull the average up.`
+        : "",
+      table: rTable(rows),
+    });
+  }
+
+  function patternsCard() {
+    const rows = table("stat4_time_patterns");
+    const halves = table("stat4_halves");
+    if (!rows.length) return card({ title: "Time patterns", source: "Stat4_time_patterns.R, all sessions", body: empty("Run the analysis.") });
+    return card({
+      title: "Time patterns", source: "Stat4_time_patterns.R, all sessions",
+      tiles: halves.length ? tiles(halves.map((h) => [h.Half, `${h.Risky_Percent}%`, "risky time"])) : null,
+      body: barChart({
+        label: "Percent of risky time in each minute of the trip",
+        categories: rows.map((r) => `Min ${Number(r.Minute) + 1}`),
+        series: [{ name: "% risky", color: SERIES_A, values: rows.map((r) => num(r.Risky_Percent)) }],
+        yTitle: "% risky time", tickFormat: (v) => `${v}%`, valueLabels: (v) => `${fmt(v)}%`,
+        tooltip: (cat, _s, v, i) => [`${cat} of the trip`, `${fmt(v)}% risky`, `based on ${rows[i].Seconds} s of data`],
+      }),
+      note: "Later minutes have less data, because only longer sessions reach them. Hover a bar to see how many seconds it is based on.",
+      table: rTable(rows),
+    });
+  }
+
+  function confidenceCard() {
+    const rows = table("stat5_confidence");
+    if (!rows.length) return card({ title: "Confidence per behavior", source: "Stat5_confidence.R", body: empty("Run the analysis.") });
+    const lowest = rows.reduce((a, b) => (num(b.Mean) < num(a.Mean) ? b : a));
+    return card({
+      title: "Confidence per behavior", source: "Stat5_confidence.R",
+      body: boxChart(rows),
+      note: `Box = middle 50% of scores, line = median, dot = mean, whiskers = min to max. The app is least sure about ${lowest.Behavior} (mean ${lowest.Mean}).`,
+      table: rTable(rows),
+    });
+  }
+
+  function comparisonCard() {
+    let rows = bySession(table("stat6_session_comparison"));
+    if (!rows.length) return card({ title: "Session comparison", source: "Stat6_session_comparison.R", filtered: true, body: empty("Run the analysis.") });
+    if (state.comparison.sort === "session") rows = [...rows].sort((a, b) => a.Session.localeCompare(b.Session));
+    else rows = [...rows].sort((a, b) => num(b.Per_Minute) - num(a.Per_Minute));
+    const names = BEHAVIORS.filter((b) => b !== "Normal" && rows[0][b] !== undefined);
+    const series = names.map((name) => ({
+      name, color: COLORS[name],
+      values: rows.map((r) => (num(r.Minutes) ? (num(r[name]) || 0) / num(r.Minutes) : 0)),
+    }));
+    return card({
+      title: "Session comparison", source: "Stat6_session_comparison.R", filtered: true,
+      controls: [sortControl("comparison", render)],
+      legend: legend(series, state.comparison.hidden, render),
+      body: barChart({
+        label: "Risky events per minute per session",
+        categories: rows.map((r) => r.Session), series, hidden: state.comparison.hidden, stacked: true,
+        yTitle: "Risky events per minute",
+        totalLabels: (total) => fmt(total, 2),
+        tooltip: (cat, s, v, i) => [`${cat} · ${s.name}`, `${rows[i][s.name]} events in ${rows[i].Minutes} min`, `${fmt(v, 2)} per minute`],
+      }),
+      note: `Per minute is fair because sessions have different lengths. ${rows.length > 1 ? `Riskiest: ${[...rows].sort((a, b) => num(b.Per_Minute) - num(a.Per_Minute))[0].Session}.` : ""}`,
+      table: rTable(rows),
+    });
+  }
+
+  function riskCard() {
+    let rows = bySession(table("stat8_session_scores"));
+    const drivers = table("stat8_driver_scores");
+    if (state.risk.sort === "risk") rows = [...rows].sort((a, b) => num(b.Risk_Score) - num(a.Risk_Score));
+    else rows = [...rows].sort((a, b) => a.Session.localeCompare(b.Session));
+    const driverTiles = drivers.length ? el("div", { class: "stat-tiles" }, drivers.map((d) => el("div", { class: "stat-tile" }, [
+      el("span", { text: `Driver ${d.Driver}` }),
+      el("strong", { text: d.Risk_Score }),
+      el("small", { class: "band-badge", "data-band": d.Band, text: `${d.Band} risk` }),
+    ]))) : null;
+    return card({
+      title: "Risk score (0–100)", source: "Stat8_risk_score.R", filtered: true,
+      controls: [sortControl("risk", render)],
+      tiles: driverTiles,
+      body: rows.length ? barChart({
+        label: "Risk score per session",
+        categories: rows.map((r) => r.Session),
+        series: [{ name: "Risk score", values: rows.map((r) => num(r.Risk_Score)), colors: rows.map((r) => BANDS[r.Band]) }],
+        yMax: 100, yStep: 25, yTitle: "Risk score",
+        refLines: [{ y: 10, label: "Medium ≥ 10" }, { y: 25, label: "High ≥ 25" }],
+        valueLabels: (v, i) => `${fmt(v)} · ${rows[i].Band}`,
+        tooltip: (cat, _s, v, i) => [`${cat} · driver ${rows[i].Driver}`, `Score ${fmt(v)} → ${rows[i].Band} risk`],
+      }) : empty("Sessions shorter than 60 s are left out of the risk score."),
+      note: "Weights: Drowsy 3, Phone 3, Distracted 2, Drinking 1, Eating 1. Sessions under 60 s are left out.",
+      table: rTable(table("stat8_session_scores")),
+    });
+  }
+
+  function accuracyCard() {
+    const matrix = table("stat7_confusion_matrix");
+    const scores = table("stat7_accuracy");
+    if (!matrix.length) {
+      return card({
+        title: "Detection accuracy", source: "Stat7_accuracy.R",
+        body: empty("Record a session with Test mode on and set the True label while you act out each behavior. Then press Run analysis."),
+      });
+    }
+    let right = 0;
+    let all = 0;
+    matrix.forEach((row) => BEHAVIORS.forEach((b) => {
+      const v = num(row[b]) || 0;
+      all += v;
+      if (row.Real === b) right += v;
+    }));
+    const acted = scores.filter((r) => num(r.Real_Seconds) > 0);
+    const series = [
+      { name: "Precision", color: SERIES_A, values: acted.map((r) => num(r.Precision)) },
+      { name: "Recall", color: SERIES_B, values: acted.map((r) => num(r.Recall)) },
+    ];
+    return card({
+      title: "Detection accuracy", source: "Stat7_accuracy.R", wide: true,
+      tiles: tiles([["Accuracy", `${fmt(all ? (right / all) * 100 : 0)}%`, `${right} of ${all} labeled seconds correct`]]),
+      body: el("div", { class: "stat-split" }, [
+        heatmap(matrix),
+        el("div", {}, [legend(series, state.accuracy.hidden, render), barChart({
+          label: "Precision and recall per behavior",
+          categories: acted.map((r) => r.Behavior.replace("Using ", "")), series, hidden: state.accuracy.hidden, yMax: 100, yStep: 25,
+          yTitle: "%", tickFormat: (v) => `${v}%`,
+          tooltip: (cat, s, v) => [`${cat} · ${s.name}`, `${fmt(v)}%`],
+        })]),
+      ]),
+      note: "Rows = what the driver was really doing, columns = what the app said (row %). Precision: when the app says it, how often it is right. Recall: how much of the real behavior it caught.",
+      table: rTable(scores),
+    });
+  }
+
+  function testsCard() {
+    const rows = table("stat9_tests");
+    if (!rows.length) return card({ title: "Are the differences real?", source: "Stat9_tests.R", body: empty("Run the analysis.") });
+    const list = el("div", { class: "test-list" }, rows.map((r) => {
+      const yes = r.Answer.startsWith("YES");
+      return el("div", { class: "test-row" }, [
+        el("div", {}, [el("strong", { text: r.Question }), el("span", { text: `${r.Test} test · p = ${r.p_value}` })]),
+        el("span", { class: "band-badge", "data-band": yes ? "High" : "Low", text: yes ? "Real difference" : "Could be chance" }),
+      ]);
+    }));
+    return card({
+      title: "Are the differences real?", source: "Stat9_tests.R", body: list,
+      note: "Rule: p < 0.05 means the difference is probably real. With few sessions, big differences are needed to pass.",
+      table: rTable(rows),
+    });
+  }
+
+  // ---------- page ----------
+  function render() {
+    hideTip();
+    ui.grid.replaceChildren(
+      frequencyCard(), unsafeCard(), timeShareCard(), durationsCard(), patternsCard(),
+      confidenceCard(), comparisonCard(), riskCard(), testsCard(), accuracyCard(),
+    );
+  }
+
+  function fillSessions() {
+    const current = ui.session.value;
+    const ids = table("stat6_session_comparison").map((r) => r.Session).sort();
+    ui.session.replaceChildren(el("option", { value: "", text: "All sessions" }), ...ids.map((id) => el("option", { value: id, text: id })));
+    ui.session.value = ids.includes(current) ? current : "";
+  }
+
+  function showResults(result) {
+    data = result;
+    ui.updated.textContent = result.updated ? `Last run ${new Date(result.updated.replace(" ", "T")).toLocaleString()}` : "Not run yet";
+    ui.run.disabled = !result.r_available;
+    if (!result.r_available) {
+      ui.error.textContent = "R was not found on this computer, so the analysis can't run from here.";
+      ui.error.hidden = false;
+    }
+    fillSessions();
+    render();
+  }
+
+  async function call(url, options = {}) {
+    const response = await fetch(url, { cache: "no-store", ...options });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status}).`);
+    return payload;
+  }
+
+  async function load() {
+    try {
+      showResults(await call("/api/stats"));
+    } catch (error) {
+      ui.updated.textContent = "Results unavailable";
+      ui.error.textContent = error.message;
+      ui.error.hidden = false;
+    }
+  }
+
+  async function runAnalysis() {
+    ui.run.disabled = true;
+    ui.run.textContent = "Running R...";
+    ui.error.hidden = true;
+    try {
+      showResults(await call("/api/stats/run", { method: "POST" }));
+      return true;
+    } catch (error) {
+      ui.error.textContent = error.message;
+      ui.error.hidden = false;
+      return false;
+    } finally {
+      ui.run.disabled = false;
+      ui.run.textContent = "Run analysis";
+    }
+  }
+
+  function setBanner(text) {
+    ui.bannerText.textContent = text;
+    ui.banner.hidden = !text;
+  }
+
+  function focusSession(sessionId) {
+    const known = [...ui.session.options].some((option) => option.value === sessionId);
+    ui.session.value = known ? sessionId : "";
+    render();
+    return known;
+  }
+
+  // A drive was just stopped and saved: go to the results and show that session.
+  document.addEventListener("session-saved", async (event) => {
+    const { sessionId } = event.detail;
+    location.hash = "#/stats";
+    setBanner(`Session ${sessionId} is saved. Calculating its statistics...`);
+    const ok = await runAnalysis();
+    if (!ok) {
+      setBanner(`Session ${sessionId} is saved, but the statistics could not be calculated.`);
+    } else if (focusSession(sessionId)) {
+      setBanner(`Session ${sessionId} is saved. Charts marked "showing ${sessionId} only" are about this drive.`);
+    } else {
+      setBanner(`Session ${sessionId} is saved. Showing all sessions.`);
+    }
+  });
+
+  // "See statistics" on the Sessions page.
+  document.addEventListener("show-session-stats", (event) => {
+    const { sessionId } = event.detail;
+    location.hash = "#/stats";
+    setBanner(focusSession(sessionId) ? `Showing session ${sessionId}.` : `Run the analysis to include session ${sessionId}.`);
+  });
+
+  ui.showAll.addEventListener("click", () => {
+    ui.session.value = "";
+    setBanner("");
+    render();
+  });
+  ui.run.addEventListener("click", runAnalysis);
+  ui.session.addEventListener("change", () => {
+    setBanner("");
+    render();
+  });
+  ui.grid.addEventListener("scroll", hideTip, true);
+  load();
+})();

@@ -1,0 +1,5 @@
+"Session","Driver","Minutes","Risky_Events","Per_Minute","Drowsy","Using Phone","Distracted","Drinking"
+"S03","D01",1.5,11,7.33,4,2,4,1
+"S02","D01",0.7,4,5.71,0,4,0,0
+"S01","D01",4.5,24,5.33,8,8,7,1
+"S04","D01",1.9,4,2.11,0,1,3,0

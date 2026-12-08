@@ -1,0 +1,3 @@
+"Test","Question","p_value","Answer"
+"Chi-square","Different mix of risky behaviors between sessions?",0.3462,"NO - could be chance"
+"Kruskal-Wallis","Do some risky behaviors last longer?",0.5237,"NO - could be chance"
