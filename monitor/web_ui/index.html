@@ -76,6 +76,7 @@
                   <label class="form-field">
                     <span>Driver ID</span>
                     <input id="driverId" name="driver" type="text" maxlength="40" placeholder="D01" required>
+                    <small id="driverHint">Used if the face isn't recognized.</small>
                   </label>
                   <label class="form-field">
                     <span>Glasses</span>
@@ -86,6 +87,21 @@
                     </select>
                   </label>
                 </div>
+                <div class="option-list face-options">
+                  <label class="switch-option">
+                    <input id="recognizeFace" type="checkbox" checked><span class="switch"></span>
+                    <span><strong>Recognize the driver by face</strong><small>While calibrating, the app compares the face with saved drivers and picks the Driver ID for you.</small></span>
+                  </label>
+                  <label class="switch-option">
+                    <input id="registerFace" type="checkbox"><span class="switch"></span>
+                    <span><strong>Save this driver's face</strong><small>Do this once for each new driver. The face is saved under the Driver ID above.</small></span>
+                  </label>
+                </div>
+                <div class="face-list">
+                  <span class="face-list-label">Saved faces</span>
+                  <ul class="face-chips" id="faceChips"><li class="face-empty">None yet</li></ul>
+                </div>
+                <p class="form-error" id="faceError" role="alert" hidden></p>
               </fieldset>
 
               <fieldset class="form-group">
@@ -137,7 +153,11 @@
                   </label>
                   <label class="switch-option">
                     <input id="audioAlerts" type="checkbox" checked><span class="switch"></span>
-                    <span><strong>Sound alerts</strong><small>Beep when a risky behavior is detected.</small></span>
+                    <span><strong>Sound alerts</strong><small>Warn out loud when a risky behavior is detected.</small></span>
+                  </label>
+                  <label class="switch-option">
+                    <input id="voiceAlerts" type="checkbox" checked><span class="switch"></span>
+                    <span><strong>Spoken warnings</strong><small>Say what's wrong, like "Eyes on the road", instead of beeping.</small></span>
                   </label>
                   <label class="switch-option">
                     <input id="testMode" type="checkbox"><span class="switch"></span>
@@ -198,6 +218,16 @@
             </div>
 
             <div class="live-side">
+              <section class="driver-card" id="driverCard" data-status="typed" hidden aria-live="polite">
+                <span class="driver-avatar" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20c1.2-3.8 4-5.5 7.5-5.5s6.3 1.7 7.5 5.5"/></svg>
+                </span>
+                <div>
+                  <span class="driver-label">Driver</span>
+                  <strong id="driverName">—</strong>
+                  <small id="driverNote">Typed Driver ID</small>
+                </div>
+              </section>
               <section class="telltale" id="behaviorPanel" data-state="idle" aria-live="polite">
                 <span class="telltale-label">Driver is</span>
                 <strong class="telltale-value" id="behaviorValue">Ready</strong>
@@ -328,6 +358,7 @@
             <button class="button button-quiet" id="statsShowAll" type="button">Show all sessions</button>
           </div>
           <p class="form-error" id="statsError" role="alert" hidden></p>
+          <section class="trip-report" id="tripReport" aria-labelledby="reportTitle" hidden></section>
           <div class="stats-grid" id="statsGrid"></div>
           <p class="footnote">Numbers are calculated by the R files in R_Stats and saved in R_Stats/output. The charts are drawn from those tables.</p>
           <div class="chart-tooltip" id="chartTooltip" role="status" hidden></div>

@@ -9,6 +9,7 @@
     session: byId("statsSession"),
     error: byId("statsError"),
     tip: byId("chartTooltip"),
+    report: byId("tripReport"),
     banner: byId("statsBanner"),
     bannerText: byId("statsBannerText"),
     showAll: byId("statsShowAll"),
@@ -604,10 +605,16 @@
     const rows = table("stat9_tests");
     if (!rows.length) return card({ title: "Are the differences real?", source: "Stat9_tests.R", body: empty("Run the analysis.") });
     const list = el("div", { class: "test-list" }, rows.map((r) => {
+      const missing = num(r.p_value) == null;
       const yes = r.Answer.startsWith("YES");
       return el("div", { class: "test-row" }, [
-        el("div", {}, [el("strong", { text: r.Question }), el("span", { text: `${r.Test} test · p = ${r.p_value}` })]),
-        el("span", { class: "band-badge", "data-band": yes ? "High" : "Low", text: yes ? "Real difference" : "Could be chance" }),
+        el("div", {}, [el("strong", { text: r.Question }),
+          el("span", { text: missing ? `${r.Test} test, needs more varied data` : `${r.Test} test, p = ${r.p_value}` })]),
+        el("span", {
+          class: "band-badge",
+          "data-band": missing ? "None" : yes ? "High" : "Low",
+          text: missing ? "Not enough data yet" : yes ? "Real difference" : "Could be chance",
+        }),
       ]);
     }));
     return card({
@@ -617,9 +624,137 @@
     });
   }
 
+  // ---------- trip report (one session) ----------
+  const ADVICE = {
+    Drowsy: "Most of the risk came from drowsiness. Rest before long drives and stop for a break when you feel tired.",
+    Distracted: "Most of the risk came from looking away from the road. Keep your eyes forward, and set up music or maps before you drive.",
+    "Using Phone": "Most of the risk came from phone use. Put the phone away or turn on do-not-disturb while driving.",
+    Eating: "Most of the risk came from eating. Eat before or after the drive, not during it.",
+    Drinking: "Most of the risk came from drinking. Have your drink while stopped.",
+  };
+  const reportCache = new Map();
+  let reportFor = "";
+
+  const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
+
+  // Joins the one-second samples into stretches of the same behavior.
+  function segments(timeline) {
+    const out = [];
+    timeline.forEach((point, i) => {
+      const start = num(point.t) || 0;
+      const end = i + 1 < timeline.length ? num(timeline[i + 1].t) : start + 1;
+      const last = out[out.length - 1];
+      if (last && last.behavior === point.behavior) last.end = end;
+      else out.push({ behavior: point.behavior, start, end });
+    });
+    return out;
+  }
+
+  function timelineChart(parts, total) {
+    const width = 900;
+    const svg = svgEl("svg", { viewBox: `0 0 ${width} 62`, class: "timeline", role: "img", "aria-label": "Trip timeline" });
+    const x = (t) => (t / total) * width;
+    const marks = svgEl("g", { class: "chart-marks" });
+    parts.forEach((part) => {
+      const rect = svgEl("rect", {
+        x: x(part.start), y: 0, width: Math.max(x(part.end) - x(part.start), 1), height: 34,
+        fill: COLORS[part.behavior] || COLORS.Normal, class: "chart-mark",
+      });
+      marks.append(rect);
+      bindHover(rect, rect, [part.behavior, `${clock(part.start)} to ${clock(part.end)} (${Math.round(part.end - part.start)} s)`]);
+    });
+    svg.append(marks);
+    const step = total > 600 ? 120 : total > 180 ? 60 : total > 60 ? 15 : 10;
+    for (let t = 0; t <= total; t += step) {
+      svg.append(svgEl("line", { x1: x(t), x2: x(t), y1: 36, y2: 42, class: "chart-base" }));
+      svg.append(svgText(Math.min(Math.max(x(t), 12), width - 14), 56, clock(t), "chart-tick"));
+    }
+    return svg;
+  }
+
+  function reportView(sessionId, detail) {
+    const session = detail.session;
+    const parts = segments(detail.timeline);
+    const total = parts.length ? parts[parts.length - 1].end : num(session.Duration_s) || 0;
+    const seconds = {};
+    parts.forEach((p) => { seconds[p.behavior] = (seconds[p.behavior] || 0) + (p.end - p.start); });
+    const safe = total ? Math.round(((seconds.Normal || 0) / total) * 100) : 0;
+    const risky = detail.events.filter((e) => e.Behavior !== "Normal");
+    const longest = risky.reduce((a, b) => (num(b.Duration_s) > num(a ? a.Duration_s : -1) ? b : a), null);
+    const score = table("stat8_session_scores").find((r) => r.Session === sessionId);
+    const worst = Object.keys(ADVICE).filter((b) => seconds[b]).sort((a, b) => seconds[b] - seconds[a])[0];
+    const started = session.Start_Time ? new Date(session.Start_Time.replace(" ", "T")).toLocaleString() : "";
+
+    const print = el("button", { type: "button", class: "button button-quiet no-print", text: "Print report" });
+    print.addEventListener("click", () => window.print());
+
+    const scoreTile = el("div", { class: "stat-tile" }, [
+      el("span", { text: "Risk score" }),
+      el("strong", { text: score ? score.Risk_Score : "—" }),
+      score
+        ? el("small", { class: "band-badge", "data-band": score.Band, text: `${score.Band} risk` })
+        : el("small", { text: "Drives under 60 s get no score" }),
+    ]);
+    const present = BEHAVIORS.filter((b) => seconds[b]);
+
+    return [
+      el("div", { class: "report-head" }, [
+        el("div", {}, [
+          el("h3", { id: "reportTitle", text: `Trip report for session ${sessionId}` }),
+          el("p", { text: `Driver ${session.Driver_ID}, ${started}, ${Math.round(total)} seconds long` }),
+        ]),
+        print,
+      ]),
+      el("div", { class: "report-tiles" }, [
+        scoreTile,
+        el("div", { class: "stat-tile" }, [el("span", { text: "Driving safely" }), el("strong", { text: `${safe}%` }), el("small", { text: "of the trip" })]),
+        el("div", { class: "stat-tile" }, [el("span", { text: "Risky moments" }), el("strong", { text: String(risky.length) }), el("small", { text: risky.length === 1 ? "warning" : "warnings" })]),
+        el("div", { class: "stat-tile" }, [
+          el("span", { text: "Longest risky moment" }),
+          el("strong", { text: longest ? `${fmt(num(longest.Duration_s))} s` : "None" }),
+          el("small", { text: longest ? longest.Behavior : "No risky behavior" }),
+        ]),
+      ]),
+      el("div", { class: "timeline-wrap" }, [
+        el("span", { class: "timeline-title", text: "What happened during the trip (hover to see times)" }),
+        parts.length ? timelineChart(parts, total) : el("p", { class: "report-loading", text: "No timeline was recorded for this session." }),
+        el("div", { class: "timeline-legend" }, present.map((b) => {
+          const sw = el("i", { class: "swatch" });
+          sw.style.background = COLORS[b];
+          return el("span", {}, [sw, document.createTextNode(`${b} ${Math.round(seconds[b])} s`)]);
+        })),
+      ]),
+      el("p", { class: "advice" }, [
+        el("strong", { text: "Advice" }),
+        document.createTextNode(worst ? ADVICE[worst] : "No risky behavior was detected. Great drive!"),
+      ]),
+    ];
+  }
+
+  async function renderReport() {
+    const sessionId = selectedSession();
+    reportFor = sessionId;
+    if (!sessionId) {
+      ui.report.hidden = true;
+      return;
+    }
+    ui.report.hidden = false;
+    if (!reportCache.has(sessionId)) {
+      ui.report.replaceChildren(el("p", { class: "report-loading", text: `Loading the trip report for ${sessionId}...` }));
+      try {
+        reportCache.set(sessionId, await call(`/api/history/${encodeURIComponent(sessionId)}`));
+      } catch (error) {
+        if (reportFor === sessionId) ui.report.replaceChildren(el("p", { class: "form-error", text: error.message }));
+        return;
+      }
+    }
+    if (reportFor === sessionId) ui.report.replaceChildren(...reportView(sessionId, reportCache.get(sessionId)));
+  }
+
   // ---------- page ----------
   function render() {
     hideTip();
+    renderReport();
     ui.grid.replaceChildren(
       frequencyCard(), unsafeCard(), timeShareCard(), durationsCard(), patternsCard(),
       confidenceCard(), comparisonCard(), riskCard(), testsCard(), accuracyCard(),
@@ -635,6 +770,7 @@
 
   function showResults(result) {
     data = result;
+    reportCache.clear(); // sessions may have been deleted or recorded since
     ui.updated.textContent = result.updated ? `Last run ${new Date(result.updated.replace(" ", "T")).toLocaleString()}` : "Not run yet";
     ui.run.disabled = !result.r_available;
     if (!result.r_available) {
@@ -670,6 +806,7 @@
       showResults(await call("/api/stats/run", { method: "POST" }));
       return true;
     } catch (error) {
+      await load(); // show whatever results R did manage to save
       ui.error.textContent = error.message;
       ui.error.hidden = false;
       return false;

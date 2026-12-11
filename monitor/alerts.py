@@ -15,14 +15,15 @@ MESSAGES = {
 
 
 class AlertManager:
-    def __init__(self, audio=True, cooldown=4.0):
+    def __init__(self, audio=True, cooldown=4.0, voice=False):
         self.audio = audio
+        self.voice = voice  # True: the web page speaks the warning, so no beep here
         self.cooldown = cooldown
         self._last_beep = -1e9
 
     def trigger(self, behavior):
         """Plays a beep for a risky behavior, at most once per cooldown."""
-        if not self.audio or behavior not in MESSAGES:
+        if not self.audio or self.voice or behavior not in MESSAGES:
             return
         now = time.monotonic()
         if now - self._last_beep < self.cooldown:

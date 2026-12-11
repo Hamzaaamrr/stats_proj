@@ -106,7 +106,11 @@ class SessionHistory:
                 raise KeyError(session_id)
             _fields, events = self._read_csv("events.csv", EVENT_FIELDS)
             events = [row for row in events if row.get("Session_ID") == session_id]
-            return {"session": session, "events": events}
+            # One row per second: enough to draw the trip timeline.
+            _fields, samples = self._read_csv("samples.csv", SAMPLE_FIELDS)
+            timeline = [{"t": row.get("Time_s"), "behavior": row.get("Behavior")}
+                        for row in samples if row.get("Session_ID") == session_id]
+            return {"session": session, "events": events, "timeline": timeline}
 
     def delete_sessions(self, session_ids):
         selected = set(session_ids)
@@ -368,6 +372,9 @@ def _validated_settings(data):
         "test_mode": data.get("test_mode") is True,
         "objects": data.get("objects") is True,
         "audio": data.get("audio") is True,
+        "voice": data.get("voice") is True,
+        "recognize_face": data.get("recognize_face") is True,
+        "register_face": data.get("register_face") is True,
     }
 
 
@@ -385,6 +392,8 @@ def create_app(worker_factory, defaults=None, initial_video="", data_dir=None):
     controller = WebSessionController(worker_factory, data_dir, initial_video)
     app.extensions["monitor_controller"] = controller
     stats = StatsRunner(Path(__file__).resolve().parent.parent / "R_Stats")
+    from monitor.identity import FaceBook
+    faces = FaceBook(data_dir)
     defaults = defaults or {}
 
     @app.after_request
@@ -462,6 +471,22 @@ def create_app(worker_factory, defaults=None, initial_video="", data_dir=None):
         except RuntimeError as exc:
             return jsonify(error=str(exc)), 409
         return jsonify(result)
+
+    @app.get("/api/drivers")
+    def registered_drivers():
+        return jsonify(drivers=faces.drivers())
+
+    @app.delete("/api/drivers")
+    def delete_driver_face():
+        data = request.get_json(silent=True)
+        driver = data.get("driver") if isinstance(data, dict) else None
+        if not isinstance(driver, str) or not driver.strip():
+            return jsonify(error="Choose a driver to remove."), 400
+        try:
+            faces.delete(driver)
+        except KeyError:
+            return jsonify(error=f"No saved face for {driver}."), 404
+        return jsonify(drivers=faces.drivers())
 
     @app.get("/api/stats")
     def stats_results():

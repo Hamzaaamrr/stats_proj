@@ -146,6 +146,24 @@ def test_start_validates_settings_and_reports_running_status(client):
     assert test_client.get("/api/status").json["running"] is True
 
 
+def test_face_options_reach_the_worker(client):
+    test_client, workers = client
+    test_client.post("/api/start", json=valid_settings(recognize_face=True, register_face=False))
+    assert workers[0].settings["recognize_face"] is True
+    assert workers[0].settings["register_face"] is False
+
+
+def test_registered_faces_can_be_listed_and_removed(client, tmp_path):
+    from monitor.identity import FaceBook
+    test_client, _workers = client
+    FaceBook(tmp_path).add("D02", [[1.0] + [0.0] * 127])
+    assert test_client.get("/api/drivers").json["drivers"][0]["driver"] == "D02"
+    response = test_client.delete("/api/drivers", json={"driver": "D02"})
+    assert response.status_code == 200 and response.json["drivers"] == []
+    assert test_client.delete("/api/drivers", json={"driver": "D02"}).status_code == 404
+    assert test_client.delete("/api/drivers", json={}).status_code == 400
+
+
 def test_start_rejects_invalid_camera_index(client):
     test_client, workers = client
     response = test_client.post("/api/start", json=valid_settings(camera=-1))
@@ -244,6 +262,8 @@ def test_history_lists_pages_and_returns_session_events(client, tmp_path):
     assert detail.status_code == 200
     assert detail.json["session"]["Driver_ID"] == "D01"
     assert detail.json["events"][0]["Behavior"] == "Drowsy"
+    assert isinstance(detail.json["timeline"], list)
+    assert all(point.keys() == {"t", "behavior"} for point in detail.json["timeline"])
 
 
 def test_history_delete_removes_selected_session_from_all_csvs(client, tmp_path):

@@ -44,6 +44,15 @@
     topStart: byId("topStart"),
     topStop: byId("topStop"),
     detailStats: byId("detailStats"),
+    voiceAlerts: byId("voiceAlerts"),
+    recognizeFace: byId("recognizeFace"),
+    registerFace: byId("registerFace"),
+    driverHint: byId("driverHint"),
+    faceChips: byId("faceChips"),
+    faceError: byId("faceError"),
+    driverCard: byId("driverCard"),
+    driverName: byId("driverName"),
+    driverNote: byId("driverNote"),
     formError: byId("formError"),
     historyCount: byId("historyCount"),
     historyRows: byId("historyRows"),
@@ -154,6 +163,7 @@
     ui.form.querySelectorAll("input, select, button").forEach((element) => {
       element.disabled = active;
     });
+    if (!active) ui.voiceAlerts.disabled = !ui.audio.checked;
     byId("emptyTitle").textContent = active ? "Opening the camera..." : "No drive in progress";
     byId("emptyText").textContent = active
       ? "Loading the detection models. This can take a few seconds."
@@ -217,9 +227,118 @@
       updateLabelButtons();
     }
 
+    updateDriverCard(metrics);
+    speakWarning(risk ? behavior : "", metrics);
     ui.riskBanner.hidden = !risk;
     if (risk) {
       ui.riskText.textContent = `${behavior} detected · ${Math.round(confidence * 100)}% confidence`;
+    }
+  }
+
+  // ---------- spoken warnings ----------
+  const SPOKEN = {
+    Drowsy: "You look tired. Stay alert.",
+    Distracted: "Eyes on the road.",
+    "Using Phone": "Put the phone down.",
+    Eating: "Please focus on driving.",
+    Drinking: "Please focus on driving.",
+  };
+  const REPEAT_MS = 8000; // say it again every 8 seconds while it continues
+  let spokenBehavior = "";
+  let spokenAt = 0;
+
+  function speakWarning(behavior, metrics) {
+    if (!("speechSynthesis" in window)) return;
+    if (!behavior || !metrics.voice_alerts || metrics.audio_enabled === false) {
+      spokenBehavior = "";
+      return;
+    }
+    const now = Date.now();
+    if (behavior === spokenBehavior && now - spokenAt < REPEAT_MS) return;
+    spokenBehavior = behavior;
+    spokenAt = now;
+    window.speechSynthesis.cancel();
+    const line = new SpeechSynthesisUtterance(SPOKEN[behavior] || "Please focus on driving.");
+    line.rate = 1.05;
+    window.speechSynthesis.speak(line);
+  }
+
+  // ---------- driver recognition ----------
+  const DRIVER_NOTES = {
+    checking: () => "Checking who is driving...",
+    recognized: (score) => `Recognized by face (${Math.round(score * 100)}% match)`,
+    registered: () => "Face saved. Next time this driver is recognized automatically.",
+    unknown: () => "Face not recognized. Using the typed Driver ID.",
+    no_face: () => "Face not seen clearly. Using the typed Driver ID.",
+    typed: () => "Typed Driver ID",
+  };
+  let lastDriverStatus = "";
+
+  function updateDriverCard(metrics) {
+    if (!metrics.driver) {
+      ui.driverCard.hidden = true;
+      return;
+    }
+    const status = metrics.driver_status || "typed";
+    ui.driverCard.hidden = false;
+    ui.driverCard.dataset.status = status;
+    ui.driverName.textContent = status === "checking" ? "Checking..." : metrics.driver;
+    ui.driverNote.textContent = (DRIVER_NOTES[status] || DRIVER_NOTES.typed)(metrics.driver_score || 0);
+    if (status === "registered" && lastDriverStatus !== "registered") loadFaces();
+    lastDriverStatus = status;
+  }
+
+  function updateFaceHint() {
+    ui.driverHint.textContent = ui.registerFace.checked
+      ? "This driver's face will be saved under this ID."
+      : ui.recognizeFace.checked ? "Used if the face isn't recognized." : "";
+  }
+
+  function renderFaces(drivers) {
+    ui.faceChips.replaceChildren();
+    if (!drivers.length) {
+      const item = document.createElement("li");
+      item.className = "face-empty";
+      item.textContent = "None yet";
+      ui.faceChips.appendChild(item);
+      return;
+    }
+    for (const entry of drivers) {
+      const item = document.createElement("li");
+      item.textContent = entry.driver;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", `Remove the saved face for ${entry.driver}`);
+      remove.title = `Remove the saved face for ${entry.driver}`;
+      remove.addEventListener("click", () => deleteFace(entry.driver));
+      item.appendChild(remove);
+      ui.faceChips.appendChild(item);
+    }
+  }
+
+  async function loadFaces() {
+    try {
+      renderFaces((await request("/api/drivers")).drivers);
+      ui.faceError.hidden = true;
+    } catch (error) {
+      ui.faceError.textContent = error.message;
+      ui.faceError.hidden = false;
+    }
+  }
+
+  async function deleteFace(driver) {
+    if (!window.confirm(`Remove the saved face for ${driver}? Their sessions stay; the app just won't recognize them anymore.`)) return;
+    try {
+      renderFaces((await request("/api/drivers", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ driver }),
+      })).drivers);
+      ui.faceError.hidden = true;
+    } catch (error) {
+      ui.faceError.textContent = error.message;
+      ui.faceError.hidden = false;
     }
   }
 
@@ -559,6 +678,9 @@
         test_mode: ui.testMode.checked,
         objects: ui.objects.checked,
         audio: ui.audio.checked,
+        voice: ui.voiceAlerts.checked,
+        recognize_face: ui.recognizeFace.checked,
+        register_face: ui.registerFace.checked,
         video_upload: uploadId,
       };
       streamSession = "";
@@ -635,6 +757,11 @@
         : "Optional. MP4, MOV, AVI or MKV, up to 512 MB.";
   });
   ui.testMode.addEventListener("change", updateLabelButtons);
+  ui.recognizeFace.addEventListener("change", updateFaceHint);
+  // Spoken warnings are a kind of sound alert, so they follow that switch.
+  const syncVoice = () => { ui.voiceAlerts.disabled = running || !ui.audio.checked; };
+  ui.audio.addEventListener("change", syncVoice);
+  ui.registerFace.addEventListener("change", updateFaceHint);
 
   document.addEventListener("keydown", (event) => {
     if (event.target.matches("input, select, textarea")) return;
@@ -652,6 +779,8 @@
   if (!location.hash) history.replaceState(null, "", "#/start");
   showRoute();
   updateLabelButtons();
+  updateFaceHint();
+  loadFaces();
   ui.refreshHistory.addEventListener("click", () => loadHistory());
   ui.deleteSelected.addEventListener("click", deleteSelectedSessions);
   ui.previousPage.addEventListener("click", () => {

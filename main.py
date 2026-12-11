@@ -208,6 +208,17 @@ class MonitorWorker:
                 self._set_message("Loading object detection model...")
                 detector = ObjectDetector(self.cfg["objects"])
 
+            identifier = None
+            if self.settings.get("recognize_face") or self.settings.get("register_face"):
+                self._set_message("Loading face recognition model...")
+                try:
+                    from monitor.identity import FaceIdentifier, ensure_models
+                    models_dir = os.path.join(HERE, "models")
+                    ensure_models(models_dir)
+                    identifier = FaceIdentifier(models_dir)
+                except Exception as exc:  # recognition is optional; the drive still runs
+                    print(f"Face recognition is off for this session: {exc}")
+
             self._set_message("Opening camera...")
             camera = self.cfg["camera"]
             source = FrameSource(
@@ -230,12 +241,15 @@ class MonitorWorker:
                 camera_position=self.settings["camera_position"],
                 glasses=self.settings["glasses"],
                 notes="",
+                recognize_face=bool(self.settings.get("recognize_face")),
+                register_face=bool(self.settings.get("register_face")),
             )
             alerts = AlertManager(
                 audio=self.settings["audio"],
                 cooldown=self.cfg["alerts"]["cooldown_seconds"],
+                voice=bool(self.settings.get("voice")),
             )
-            run = Runner(self.cfg, args, self.session_id, face_analyzer, detector, alerts)
+            run = Runner(self.cfg, args, self.session_id, face_analyzer, detector, alerts, identifier)
             self._set_message(f"Monitoring session {self.session_id}")
 
             while not self.stop_event.is_set():
@@ -304,8 +318,12 @@ class MonitorWorker:
 class Runner:
     """Holds the per-session state and processes one frame at a time."""
 
-    def __init__(self, cfg, args, session_id, face_analyzer, detector, alerts):
+    def __init__(self, cfg, args, session_id, face_analyzer, detector, alerts, identifier=None):
         self.cfg, self.args = cfg, args
+        # Face recognition (optional): decides who is driving during the first calibration.
+        self.identifier = identifier
+        self.driver_check = None
+        self.driver_status = {"driver": args.driver, "status": "typed", "score": 0.0}
         self.session_id = session_id
         self.face_analyzer, self.detector, self.alerts = face_analyzer, detector, alerts
         # Webcam: YOLO runs on its own thread so it never slows the camera loop.
@@ -339,12 +357,27 @@ class Runner:
         d = self.cfg["drowsiness"]
         self.calibrator = Calibrator(self.cfg["calibration"]["seconds"], d["ear_ratio"], d["ear_fallback"])
         self.calib = None
+        # Only the first calibration picks the driver; recalibrating mid-drive keeps them.
+        if getattr(self, "identifier", None) is not None and self.logger is None:
+            from monitor.identity import DriverCheck
+            self.driver_check = DriverCheck(self.identifier)
+            self.driver_status = {"driver": self.args.driver, "status": "checking", "score": 0.0}
 
     def finish_calibration(self, t):
         self.calib = self.calibrator.result()
         self.drowsy = DrowsinessTracker(self.cfg["drowsiness"], self.calib["ear_threshold"])
         self.distraction = DistractionTracker(self.cfg["distraction"], self.calib["yaw0"], self.calib["pitch0"])
         self.state = StateMachine(self.cfg["state"]["hold_seconds"])
+        if getattr(self, "driver_check", None) is not None:
+            from monitor.identity import FaceBook
+            result = self.driver_check.decide(
+                FaceBook(self.cfg["logging"]["data_dir"]), self.args.driver,
+                recognize=getattr(self.args, "recognize_face", False),
+                register=getattr(self.args, "register_face", False))
+            self.driver_check = None
+            self.driver_status = result
+            self.args.driver = result["driver"]  # the session is saved under this driver
+            print(f"Driver check: {result['status']} -> {result['driver']} (score {result['score']})")
         if self.logger is None:
             self.t0 = t
             if not self.args.test_mode:
@@ -364,6 +397,8 @@ class Runner:
         ear = face.ear if face else None
 
         if self.calib is None:
+            if self.driver_check is not None:
+                self.driver_check.add(frame)  # before drawing, so the face print sees a clean frame
             draw_face(frame, face, False)
             calibrated = self.calibrator.add(t, ear, pose)
             self.metrics.update({
@@ -457,7 +492,12 @@ class Runner:
     def snapshot(self):
         metrics = dict(self.metrics)
         metrics["audio_enabled"] = self.alerts.audio
+        metrics["voice_alerts"] = getattr(self.alerts, "voice", False)
         metrics["true_label"] = self.true_label
+        status = getattr(self, "driver_status", None) or {"driver": self.args.driver, "status": "typed", "score": 0.0}
+        metrics["driver"] = status["driver"]
+        metrics["driver_status"] = status["status"]
+        metrics["driver_score"] = status["score"]
         return metrics
 
     def handle_key(self, key, t):

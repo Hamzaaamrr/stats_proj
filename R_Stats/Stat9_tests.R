@@ -14,25 +14,42 @@ if (length(unique(risky$Driver_ID)) >= 2) {
   by = "sessions"
 }
 
+#each test needs at least 2 of the things it compares
+enough_groups = length(unique(group)) >= 2
+enough_behaviors = length(unique(risky$Behavior)) >= 2
+
 #TEST 1 (chi-square): is the mix of risky behaviors different between groups?
-mix = table(group, risky$Behavior)
-mix
-test1 = chisq.test(mix, simulate.p.value = TRUE, B = 10000) #simulated because counts are small
-test1
+if (enough_groups & enough_behaviors) {
+  mix = table(group, risky$Behavior)
+  print(mix)
+  test1 = chisq.test(mix, simulate.p.value = TRUE, B = 10000) #simulated because counts are small
+  print(test1)
+  p1 = test1$p.value
+} else {
+  cat("Chi-square needs 2+", by, "and 2+ kinds of risky behavior.\n")
+  p1 = NA
+}
 
 #TEST 2 (Kruskal-Wallis): do some risky behaviors last longer than others?
-test2 = kruskal.test(Duration_s ~ Behavior, data = risky)
-test2
-tapply(risky$Duration_s, risky$Behavior, median)
+if (enough_behaviors) {
+  test2 = kruskal.test(Duration_s ~ Behavior, data = risky)
+  print(test2)
+  print(tapply(risky$Duration_s, risky$Behavior, median))
+  p2 = test2$p.value
+} else {
+  cat("Kruskal-Wallis needs 2+ kinds of risky behavior.\n")
+  p2 = NA
+}
 
-answer = function(p) ifelse(p < 0.05, "YES - real difference", "NO - could be chance")
+answer = function(p) ifelse(is.na(p), "Not enough data yet",
+                     ifelse(p < 0.05, "YES - real difference", "NO - could be chance"))
 
 result = data.frame(
   Test = c("Chi-square", "Kruskal-Wallis"),
   Question = c(paste0("Different mix of risky behaviors between ", by, "?"),
                "Do some risky behaviors last longer?"),
-  p_value = round(c(test1$p.value, test2$p.value), 4),
-  Answer = answer(c(test1$p.value, test2$p.value))
+  p_value = round(c(p1, p2), 4),
+  Answer = answer(c(p1, p2))
 )
 if (interactive()) View(result)
 write.csv(result, "output/stat9_tests.csv", row.names = FALSE)
