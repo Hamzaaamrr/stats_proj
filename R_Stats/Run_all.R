@@ -8,7 +8,7 @@ unlink("output/*.csv") #remove old results so nothing out of date is shown
 source("Load_data.R")
 
 if (nrow(samples) == 0) {
-  cat("No sessions saved yet. Record a session first.\n")
+  cat("No real drives saved yet. Record a session first.\n")
 } else {
   source("Stat1_frequency.R")
   source("Stat2_time_per_session.R")
@@ -16,7 +16,7 @@ if (nrow(samples) == 0) {
   source("Stat4_time_patterns.R")
   source("Stat5_confidence.R")
   source("Stat6_session_comparison.R")
-  source("Stat7_accuracy.R")
   source("Stat8_risk_score.R")
   source("Stat9_tests.R")
 }
+source("Stat7_accuracy.R") #uses only test-mode drives

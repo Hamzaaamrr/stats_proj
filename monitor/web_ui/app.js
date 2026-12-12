@@ -486,7 +486,14 @@
       selectCell.appendChild(checkbox);
       row.appendChild(selectCell);
 
-      appendCell(row, sessionId, "session-id");
+      const idCell = appendCell(row, sessionId, "session-id");
+      if (session.Test_Mode === "1") {
+        const tag = document.createElement("span");
+        tag.className = "test-tag";
+        tag.textContent = "Test";
+        tag.title = "Test-mode drive: used only for the accuracy statistics";
+        idCell.appendChild(tag);
+      }
       appendCell(row, session.Driver_ID);
       appendCell(row, formatDate(session.Start_Time));
       appendCell(row, formatDuration(session.Duration_s));

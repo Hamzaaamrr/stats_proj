@@ -227,7 +227,7 @@ class DriverMonitorApp:
         options.grid(row=4, column=0, columnspan=6, sticky="ew", pady=(8, 2))
         for column in range(3):
             options.columnconfigure(column, weight=1)
-        self.test_check = ttk.Checkbutton(options, text="Test mode (not saved)", variable=self.test_mode,
+        self.test_check = ttk.Checkbutton(options, text="Test mode (saved as test)", variable=self.test_mode,
                                           command=self._update_test_label_state)
         self.test_check.grid(row=0, column=0, sticky="w")
         self.object_check = ttk.Checkbutton(options, text="Object detection (YOLO)",

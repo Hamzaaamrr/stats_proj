@@ -14,7 +14,7 @@ from monitor.calibration import Calibrator
 from monitor.distraction import DistractionTracker
 from monitor.drowsiness import DrowsinessTracker
 from monitor.face import eye_aspect_ratio
-from monitor.head_pose import MODEL_POINTS, POSE_IDS, camera_matrix, estimate_head_pose
+from monitor.head_pose import MODEL_POINTS, POSE_IDS, camera_matrix, estimate_head_pose, pose_from_matrix
 from monitor.logger import SessionLogger, next_session_id
 from monitor.objects import Detection, ObjectTracker
 from monitor.state import FrameSignals, StateMachine
@@ -99,6 +99,29 @@ def test_head_pose_recovers_angles(yaw, pitch):
     y, p, _ = estimate_head_pose(_project(yaw, pitch), 640, 480)
     assert y == pytest.approx(yaw, abs=1.0)
     assert p == pytest.approx(pitch, abs=1.0)
+
+
+def _matrix(yaw, pitch):
+    """A 4x4 head matrix like MediaPipe's: turned `yaw` right, then nodded `pitch` down."""
+    a, b = math.radians(yaw), math.radians(pitch)
+    Ry = np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]])
+    Rx = np.array([[1, 0, 0], [0, math.cos(b), -math.sin(b)], [0, math.sin(b), math.cos(b)]])
+    m = np.eye(4)
+    m[:3, :3] = Ry @ Rx
+    return m
+
+
+@pytest.mark.parametrize("yaw,pitch", [(0, 0), (25, 0), (-25, 0), (0, 20), (0, -20), (15, 10)])
+def test_head_pose_from_mediapipe_matrix(yaw, pitch):
+    y, p, _ = pose_from_matrix(_matrix(yaw, pitch), np.zeros((478, 2)))
+    assert y == pytest.approx(yaw, abs=0.5)
+    assert p == pytest.approx(pitch, abs=0.5)
+
+
+def test_head_pose_is_symmetric_left_and_right():
+    right, _, _ = pose_from_matrix(_matrix(12, 0), np.zeros((478, 2)))
+    left, _, _ = pose_from_matrix(_matrix(-12, 0), np.zeros((478, 2)))
+    assert right == pytest.approx(-left, abs=0.01)
 
 
 # ---- Distraction -----------------------------------------------------------
@@ -212,7 +235,7 @@ def test_logger_writes_csvs_and_session_ids(tmp_path):
 
 
 @pytest.mark.parametrize("test_mode", [True, False])
-def test_runner_saves_only_non_test_sessions(tmp_path, monkeypatch, test_mode):
+def test_runner_saves_test_and_normal_sessions(tmp_path, monkeypatch, test_mode):
     class FakeCalibrator:
         def result(self):
             return {
@@ -256,6 +279,7 @@ def test_runner_saves_only_non_test_sessions(tmp_path, monkeypatch, test_mode):
     runner.finish()
 
     session_file = tmp_path / "sessions.csv"
-    assert session_file.exists() == (not test_mode)
+    assert session_file.exists()
+    assert f",{int(test_mode)},webcam," in session_file.read_text()  # Test_Mode column
     assert (tmp_path / "events.csv").exists() is False
     assert (tmp_path / "samples.csv").exists() is False

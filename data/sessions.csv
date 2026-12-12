@@ -1,3 +1,6 @@
 Session_ID,Driver_ID,Start_Time,End_Time,Duration_s,Lighting,Camera_Position,Glasses,Test_Mode,Source,Calibrated,EAR_Baseline,EAR_Threshold,Yaw_Baseline,Pitch_Baseline,Events,Risky_Events,Notes
 S01,Hamza,2026-12-10 16:34:44.484,2026-12-10 16:35:28.436,44.0,,,yes,0,webcam,1,0.3355,0.2516,-8.54,12.38,5,2,
 S02,Hamza,2026-12-11 21:43:30.038,2026-12-11 21:47:03.567,213.5,,,,0,webcam,1,0.3219,0.2415,-17.37,1.11,29,14,
+S03,Hamza,2026-12-11 22:05:38.021,2026-12-11 22:07:53.640,135.6,,,,0,webcam,1,0.3305,0.2479,-20.6,3.3,32,18,
+S04,Hamza,2026-12-11 22:15:57.415,2026-12-11 22:19:34.805,217.4,,,,0,webcam,1,0.3184,0.2388,-19.42,7.39,31,16,
+S05,Hamza,2026-12-12 00:54:15.835,2026-12-12 00:55:21.689,65.9,,,yes,0,webcam,1,0.316,0.237,-16.04,3.93,5,2,

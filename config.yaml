@@ -21,9 +21,11 @@ drowsiness:
   blink_max_seconds: 0.5      # a closure shorter than this counts as a blink
 
 distraction:
-  yaw_threshold: 30         # head turned left/right more than this
-  pitch_down_threshold: 20  # head tilted down more than this (looking at lap)
-  pitch_up_threshold: 25    # head tilted up more than this
+  # Real degrees from MediaPipe's head matrix, measured from your calibrated "forward".
+  yaw_left_threshold: 20    # head turned left more than this
+  yaw_right_threshold: 20   # head turned right more than this
+  pitch_down_threshold: 18  # head tilted down more than this (looking at lap or phone)
+  pitch_up_threshold: 18    # head tilted up more than this
   seconds: 2.0              # must last this long to count as Distracted
   no_face_seconds: 2.0      # face not visible this long = Distracted
 
@@ -34,6 +36,8 @@ objects:
   window: 15                # look at the last 15 YOLO runs
   min_fraction: 0.6         # object must appear in 60% of them
   face_margin: 0.6          # cup/food must be within the face box grown by 60%
+  assist_conf: 0.30         # weaker cup/bottle detections count when a hand is near the face
+  crop_margin: 1.0          # second YOLO look at the face area (face box grown by 100%)
   conf:                     # minimum YOLO confidence per group
     phone: 0.45
     drink: 0.40
@@ -42,6 +46,22 @@ objects:
     phone: [cell phone]
     drink: [cup, bottle, wine glass]
     food: [banana, apple, sandwich, orange, hot dog, pizza, donut, cake, carrot, broccoli, fork, spoon]
+
+gestures:                   # hand + mouth clues (work even when YOLO misses the object)
+  model: models/hand_landmarker.task
+  every_n_frames: 2         # run the hand tracker every 2nd frame
+  ear_radius: 0.6           # hand within 0.6 face-widths of an ear = "at the ear"
+  mouth_radius: 0.45        # hand within 0.45 face-widths of the mouth = "at the mouth"
+  near_face_radius: 0.9     # hand this close lets YOLO accept weaker detections
+  ear_seconds: 3.0          # gripping hand held at the ear this long = phone call
+  drink_tilt: 8             # head tilted back at least this many degrees...
+  drink_seconds: 0.6        # ...with a gripping hand at the mouth for this long = drinking
+  bite_min_seconds: 0.2     # a bite = gripping hand at the mouth for 0.2-3 seconds
+  bite_max_seconds: 3.0     # (longer = resting a hand on the face, not eating)
+  chew_after_visit: 10      # chewing within 10 s after a bite = eating
+  chew_window: 4            # look at the last 4 seconds of mouth movement
+  chew_min_amplitude: 0.06  # mouth must open and close at least this much
+  chew_min_cycles: 3        # and at least 3 times in that window
 
 state:
   hold_seconds: 0.7   # keep a risky state this long after the signal stops (no flicker)

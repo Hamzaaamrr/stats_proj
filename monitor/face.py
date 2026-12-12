@@ -40,6 +40,7 @@ class FaceResult:
     ear_left: float
     ear_right: float
     bbox: tuple            # (x1, y1, x2, y2) around the face, in pixels
+    matrix: np.ndarray = None  # MediaPipe's 4x4 head rotation (used for head pose)
 
     @property
     def mouth_center(self):
@@ -57,6 +58,7 @@ class FaceAnalyzer:
             min_face_detection_confidence=0.5,
             min_face_presence_confidence=0.5,
             min_tracking_confidence=0.5,
+            output_facial_transformation_matrixes=True,  # accurate head rotation
         )
         self.landmarker = vision.FaceLandmarker.create_from_options(options)
         self._last_ms = -1
@@ -76,8 +78,11 @@ class FaceAnalyzer:
         ear_r = eye_aspect_ratio(pts[RIGHT_EYE])
         x1, y1 = pts.min(axis=0)
         x2, y2 = pts.max(axis=0)
+        matrix = None
+        if result.facial_transformation_matrixes:
+            matrix = np.asarray(result.facial_transformation_matrixes[0])
         return FaceResult(pts, (ear_l + ear_r) / 2.0, ear_l, ear_r,
-                          (float(x1), float(y1), float(x2), float(y2)))
+                          (float(x1), float(y1), float(x2), float(y2)), matrix)
 
     def close(self):
         self.landmarker.close()

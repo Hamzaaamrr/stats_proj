@@ -234,6 +234,7 @@ main { flex: 1; padding: 30px 36px 48px; outline: none; }
 .data-table .select-column { width: 44px; text-align: center; }
 .data-table input[type="checkbox"] { width: 17px; height: 17px; margin: 0; accent-color: var(--violet); cursor: pointer; }
 .data-table .session-id { font: 600 16px/1 var(--display); }
+.test-tag { margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: var(--violet-soft); color: #3a22c4; font: 650 11.5px/1.5 var(--body); vertical-align: middle; }
 .data-table .risk-count { color: #c0154a; font-weight: 650; }
 .data-table .calibration-ok { color: #00705f; font-weight: 600; }
 .data-table .calibration-failed { color: #9a5b00; font-weight: 600; }

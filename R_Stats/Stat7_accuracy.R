@@ -2,7 +2,7 @@
 #run Load_data.R first
 #needs test-mode sessions: True_Label = what the driver was REALLY doing
 
-test = samples[!is.na(samples$True_Label) & samples$True_Label != "", ]
+test = labeled[!is.na(labeled$True_Label) & labeled$True_Label != "", ] #labeled = test-mode drives (Load_data.R)
 
 if (nrow(test) == 0) {
   cat("No labeled test-mode data yet. Record sessions in test mode first.\n")

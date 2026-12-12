@@ -839,7 +839,8 @@
     } else if (focusSession(sessionId)) {
       setBanner(`Session ${sessionId} is saved. Charts marked "showing ${sessionId} only" are about this drive.`);
     } else {
-      setBanner(`Session ${sessionId} is saved. Showing all sessions.`);
+      // Test drives are left out of the driving stats; they feed Detection accuracy.
+      setBanner(`Test session ${sessionId} is saved. Its results are in the Detection accuracy card below.`);
     }
   });
 

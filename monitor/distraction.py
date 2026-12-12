@@ -52,7 +52,8 @@ class DistractionTracker:
             return DistractionStatus(label, away, False, 0.0, "")
         # Confidence grows with how far past the threshold the head is turned.
         if label in ("Left", "Right"):
-            excess = (abs(yaw) - cfg["yaw_threshold"]) / cfg["yaw_threshold"]
+            limit = cfg["yaw_right_threshold"] if label == "Right" else cfg["yaw_left_threshold"]
+            excess = (abs(yaw) - limit) / limit
         elif label == "Down":
             excess = (pitch - cfg["pitch_down_threshold"]) / cfg["pitch_down_threshold"]
         else:

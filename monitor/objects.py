@@ -55,7 +55,8 @@ class ObjectDetector:
         self.model = YOLO(cfg["model"])
         self.name_to_group = {n: g for g, names in cfg["classes"].items() for n in names}
         self.class_ids = [i for i, n in self.model.names.items() if n in self.name_to_group]
-        self.min_conf = min(cfg["conf"].values())
+        # Keep weaker detections too; ObjectTracker decides which ones count.
+        self.min_conf = min(list(cfg["conf"].values()) + [cfg.get("assist_conf", 1.0)])
         # Use the NVIDIA GPU when PyTorch can see one, otherwise the CPU.
         self.device = 0 if torch.cuda.is_available() else "cpu"
         self.device_name = torch.cuda.get_device_name(0) if self.device == 0 else "CPU"
@@ -63,16 +64,27 @@ class ObjectDetector:
         # Warm up now, so the first frames of the drive don't stall while the GPU starts.
         self.detect(np.zeros((480, 640, 3), dtype=np.uint8))
 
-    def detect(self, frame):
-        res = self.model.predict(frame, imgsz=self.cfg["imgsz"], conf=self.min_conf,
+    def detect(self, frame, crop=None):
+        """crop = (x1, y1, x2, y2): also look closely at this area (the face and hands).
+        Small or half-hidden objects are much easier to find when zoomed in."""
+        out = self._predict(frame, 0, 0)
+        if crop is not None:
+            h, w = frame.shape[:2]
+            x1, y1 = max(0, int(crop[0])), max(0, int(crop[1]))
+            x2, y2 = min(w, int(crop[2])), min(h, int(crop[3]))
+            if x2 - x1 > 32 and y2 - y1 > 32:
+                out += self._predict(frame[y1:y2, x1:x2], x1, y1)
+        return out
+
+    def _predict(self, image, dx, dy):
+        res = self.model.predict(image, imgsz=self.cfg["imgsz"], conf=self.min_conf,
                                  classes=self.class_ids, device=self.device, verbose=False)[0]
         out = []
         for box, cls, conf in zip(res.boxes.xyxy.tolist(), res.boxes.cls.tolist(),
                                   res.boxes.conf.tolist()):
             name = self.model.names[int(cls)]
-            group = self.name_to_group[name]
-            if conf >= self.cfg["conf"][group]:
-                out.append(Detection(name, group, float(conf), tuple(box)))
+            box = (box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy)
+            out.append(Detection(name, self.name_to_group[name], float(conf), box))
         return out
 
 
@@ -87,16 +99,19 @@ class BackgroundDetector:
         self.detector = detector
         self._lock = threading.Condition()
         self._frame = None
+        self._extra = None
         self._result = None
         self._busy = False
         self._stopped = False
         self._thread = threading.Thread(target=self._work, name="yolo", daemon=True)
         self._thread.start()
 
-    def submit(self, frame):
+    def submit(self, frame, extra=None):
+        """extra is passed on to detector.detect (e.g. the face area to zoom into)."""
         with self._lock:
             if self._busy or self._stopped:
                 return False
+            self._extra = extra
             self._frame = frame.copy()
             self._busy = True
             self._lock.notify()
@@ -121,10 +136,11 @@ class BackgroundDetector:
                 if self._stopped:
                     return
                 frame, self._frame = self._frame, None
+                extra = self._extra
             try:
-                result = self.detector.detect(frame)
-            except Exception as exc:  # keep the drive going even if one YOLO run fails
-                print(f"Object detection failed on one frame: {exc}")
+                result = self.detector.detect(frame) if extra is None else self.detector.detect(frame, extra)
+            except Exception as exc:  # keep the drive going even if one run fails
+                print(f"{type(self.detector).__name__} failed on one frame: {exc}")
                 result = []
             with self._lock:
                 self._result = result
@@ -139,12 +155,19 @@ class ObjectTracker:
         self.history = {g: deque(maxlen=cfg["window"]) for g in GROUP_TO_BEHAVIOR}
         self.last = ObjectStatus()
 
-    def update(self, detections, face_bbox):
-        """Call after each YOLO run. face_bbox may be None if no face is visible."""
+    def update(self, detections, face_bbox, assist=False):
+        """Call after each YOLO run. face_bbox may be None if no face is visible.
+        assist=True (a hand is near the face) lets weaker detections count."""
         near = expand_box(face_bbox, self.cfg["face_margin"]) if face_bbox else None
         best = {g: 0.0 for g in GROUP_TO_BEHAVIOR}
         kept = []
         for d in detections:
+            needed = self.cfg["conf"][d.group]
+            # Only drinks get the lower bar: fingers are easily mistaken for a phone or a hot dog.
+            if assist and d.group == "drink":
+                needed = min(needed, self.cfg.get("assist_conf", needed))
+            if d.conf < needed:
+                continue
             if d.group in NEEDS_FACE and (near is None or not boxes_overlap(d.box, near)):
                 continue
             kept.append(d)

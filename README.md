@@ -36,7 +36,7 @@ python main.py --driver D01
 2. For the first **5 seconds**, look at the screen/road with your eyes open. This is
    **calibration**. Risky behavior shows a red banner and can play an alert beep.
 3. Click **Stop** or press **q** / **Esc** to end monitoring. Normal sessions are saved
-   in `data\`; sessions run with **Test mode** enabled are not saved.
+   in `data\`; sessions run with **Test mode** are saved too, marked `Test_Mode = 1`, so their true labels can be used for the accuracy statistics.
 
 The previous desktop dashboard is still available with `python main.py --desktop`.
 

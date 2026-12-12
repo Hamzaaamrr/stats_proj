@@ -21,3 +21,11 @@ samples$Behavior = factor(samples$Behavior, levels = behaviors)
 
 events$Risky = events$Behavior != "Normal" #TRUE if risky
 samples$Minute = samples$Time_s / 60
+
+#test-mode drives are acted on purpose: keep them only for accuracy (Stat 7)
+test_ids = sessions$Session_ID[sessions$Test_Mode == 1]
+labeled = samples[samples$Session_ID %in% test_ids, ]
+sessions = sessions[!(sessions$Session_ID %in% test_ids), ]
+events = events[!(events$Session_ID %in% test_ids), ]
+samples = samples[!(samples$Session_ID %in% test_ids), ]
+cat("Real drives:", nrow(sessions), " Test drives:", length(test_ids), "\n")

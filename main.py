@@ -24,9 +24,9 @@ from monitor.camera import FrameSource
 from monitor.distraction import DistractionTracker
 from monitor.drowsiness import DrowsinessTracker
 from monitor.face import FaceAnalyzer
-from monitor.head_pose import estimate_head_pose
+from monitor.head_pose import estimate_head_pose, pose_from_matrix
 from monitor.logger import SessionLogger, next_session_id
-from monitor.objects import GROUP_TO_BEHAVIOR, ObjectTracker
+from monitor.objects import GROUP_TO_BEHAVIOR, ObjectTracker, expand_box
 from monitor.overlay import draw_calibration, draw_face, draw_objects, draw_panel
 from monitor.state import FrameSignals, StateMachine
 
@@ -55,6 +55,18 @@ def parse_args():
     p.add_argument("--headless", action="store_true", help="run without the desktop GUI")
     p.add_argument("--config", default=os.path.join(HERE, "config.yaml"))
     return p.parse_args()
+
+
+def load_hand_tracker(cfg):
+    """Hand tracking for the gesture clues. Optional: the drive still runs without it."""
+    try:
+        from monitor.hands import HandTracker, ensure_hand_model
+        path = os.path.join(HERE, cfg["gestures"]["model"])
+        ensure_hand_model(path)
+        return HandTracker(path)
+    except Exception as exc:
+        print(f"Hand tracking is off for this session: {exc}")
+        return None
 
 
 def ensure_face_model(path):
@@ -133,7 +145,8 @@ def run_headless(cfg, args):
     alerts = AlertManager(audio=not args.no_audio, cooldown=cfg["alerts"]["cooldown_seconds"])
     print(f"Session {session_id}, driver {args.driver}. Press q to quit.")
 
-    run = Runner(cfg, args, session_id, face_analyzer, detector, alerts)
+    hands = load_hand_tracker(cfg) if not args.no_objects else None
+    run = Runner(cfg, args, session_id, face_analyzer, detector, alerts, hands=hands)
     try:
         while True:
             frame, t = source.read()
@@ -207,6 +220,9 @@ class MonitorWorker:
                 from monitor.objects import ObjectDetector
                 self._set_message("Loading object detection model...")
                 detector = ObjectDetector(self.cfg["objects"])
+                hands = load_hand_tracker(self.cfg)
+            else:
+                hands = None
 
             identifier = None
             if self.settings.get("recognize_face") or self.settings.get("register_face"):
@@ -249,7 +265,7 @@ class MonitorWorker:
                 cooldown=self.cfg["alerts"]["cooldown_seconds"],
                 voice=bool(self.settings.get("voice")),
             )
-            run = Runner(self.cfg, args, self.session_id, face_analyzer, detector, alerts, identifier)
+            run = Runner(self.cfg, args, self.session_id, face_analyzer, detector, alerts, identifier, hands)
             self._set_message(f"Monitoring session {self.session_id}")
 
             while not self.stop_event.is_set():
@@ -306,10 +322,10 @@ class MonitorWorker:
             with self.lock:
                 self.error = str(failure) if failure is not None else ""
                 self.saved = run is not None and run.logger is not None and failure is None
-                if self.saved:
+                if self.saved and self.settings["test_mode"]:
+                    self.message = f"Test session {self.session_id} saved for the accuracy statistics."
+                elif self.saved:
                     self.message = f"Session {self.session_id} saved."
-                elif run is not None and self.settings["test_mode"] and failure is None:
-                    self.message = f"Test session {self.session_id} ended; nothing was saved."
                 else:
                     self.message = "Monitor stopped."
                 self.finished = True
@@ -318,7 +334,7 @@ class MonitorWorker:
 class Runner:
     """Holds the per-session state and processes one frame at a time."""
 
-    def __init__(self, cfg, args, session_id, face_analyzer, detector, alerts, identifier=None):
+    def __init__(self, cfg, args, session_id, face_analyzer, detector, alerts, identifier=None, hands=None):
         self.cfg, self.args = cfg, args
         # Face recognition (optional): decides who is driving during the first calibration.
         self.identifier = identifier
@@ -333,6 +349,17 @@ class Runner:
             from monitor.objects import BackgroundDetector
             self.background = BackgroundDetector(detector)
         self.objects = ObjectTracker(cfg["objects"])
+        # Hand gestures + chewing: a second set of clues for phone, drink and food.
+        self.hand_tracker = hands
+        self.gestures = None
+        self.hand_background = None
+        self.last_hands = []
+        if hands is not None:
+            from monitor.hands import GestureTracker
+            from monitor.objects import BackgroundDetector
+            self.gestures = GestureTracker(cfg["gestures"])
+            if not args.video:
+                self.hand_background = BackgroundDetector(hands)
         self.frame_no = 0
         self.true_label = "Normal" if args.test_mode else ""
         self.fps, self._last_wall = 0.0, None
@@ -380,10 +407,11 @@ class Runner:
             print(f"Driver check: {result['status']} -> {result['driver']} (score {result['score']})")
         if self.logger is None:
             self.t0 = t
-            if not self.args.test_mode:
-                self.logger = SessionLogger(
-                    self.cfg["logging"]["data_dir"], self.session_id, self.args.driver)
-                self.next_sample = 0.0
+            # Test-mode drives are saved too (Test_Mode = 1), so the true labels
+            # reach samples.csv and the accuracy statistics (Stat 7) can use them.
+            self.logger = SessionLogger(
+                self.cfg["logging"]["data_dir"], self.session_id, self.args.driver)
+            self.next_sample = 0.0
         msg = "OK" if self.calib["ok"] else "face not seen clearly, using default thresholds"
         print(f"Calibration {msg}: EAR baseline={self.calib['ear_baseline']}, "
               f"threshold={self.calib['ear_threshold']}, yaw0={self.calib['yaw0']}, pitch0={self.calib['pitch0']}")
@@ -393,7 +421,10 @@ class Runner:
         self._update_fps()
         h, w = frame.shape[:2]
         face = self.face_analyzer.process(frame, t)
-        pose = estimate_head_pose(face.landmarks, w, h) if face else None
+        pose = None
+        if face is not None:
+            pose = (pose_from_matrix(face.matrix, face.landmarks) if face.matrix is not None
+                    else estimate_head_pose(face.landmarks, w, h))
         ear = face.ear if face else None
 
         if self.calib is None:
@@ -419,15 +450,36 @@ class Runner:
         dz = self.drowsy.update(st, ear)
         ds = self.distraction.update(st, pose)
 
+        rel = self.distraction.relative(pose[0], pose[1]) if pose else (None, None)
+        face_box = face.bbox if face else None
+
+        # Clue 1: hands and mouth (phone at the ear, hand to mouth, chewing).
+        gest = None
+        if self.gestures is not None:
+            hands_turn = self.frame_no % self.cfg["gestures"]["every_n_frames"] == 0
+            if self.hand_background is not None:
+                found = self.hand_background.poll()
+                if found is not None:
+                    self.last_hands = found
+                if hands_turn:
+                    self.hand_background.submit(frame)
+            elif hands_turn:
+                self.last_hands = self.hand_tracker.detect(frame)
+            gest = self.gestures.update(st, self.last_hands, face.landmarks if face else None, rel[1])
+        hand_near_face = bool(gest and gest.hand_near_face)
+        # With a hand near the face, YOLO also zooms into the face area and accepts weaker hits.
+        crop = expand_box(face_box, self.cfg["objects"]["crop_margin"]) if hand_near_face and face_box else None
+
+        # Clue 2: objects (YOLO).
         yolo_turn = self.frame_no % self.cfg["objects"]["every_n_frames"] == 0
         if self.background is not None:
             found = self.background.poll()  # newest finished YOLO run, if any
             if found is not None:
-                self.objects.update(found, face.bbox if face else None)
+                self.objects.update(found, face_box, assist=hand_near_face)
             if yolo_turn:
-                self.background.submit(frame)  # skipped if YOLO is still busy
+                self.background.submit(frame, crop)  # skipped if YOLO is still busy
         elif self.detector is not None and yolo_turn:
-            self.objects.update(self.detector.detect(frame), face.bbox if face else None)
+            self.objects.update(self.detector.detect(frame, crop), face_box, assist=hand_near_face)
         self.frame_no += 1
         obj = self.objects.last
 
@@ -439,8 +491,19 @@ class Runner:
         for group, conf in obj.active.items():
             names = sorted({d.name for d in obj.detections if d.group == group})
             candidates[GROUP_TO_BEHAVIOR[group]] = (conf, "yolo:" + "/".join(names) if names else "yolo")
+        # Combine: either clue is enough; both together give a higher confidence.
+        if gest is not None:
+            for group, (g_conf, g_trigger) in gest.candidates.items():
+                b = GROUP_TO_BEHAVIOR[group]
+                if b in candidates:
+                    y_conf, y_trigger = candidates[b]
+                    candidates[b] = (round(min(0.98, max(y_conf, g_conf) + 0.1), 3), f"{y_trigger}+{g_trigger}")
+                else:
+                    candidates[b] = (g_conf, g_trigger)
+            # Tilting the head back to drink is not "looking away from the road".
+            if "Drinking" in candidates and ds.head_pose == "Up":
+                candidates.pop("Distracted", None)
 
-        rel = self.distraction.relative(pose[0], pose[1]) if pose else (None, None)
         signals = FrameSignals(st, ear=ear, yaw=rel[0], pitch=rel[1], roll=pose[2] if pose else None,
                                head_pose=ds.head_pose, blink_rate=dz.blink_rate, candidates=candidates)
         finished = self.state.update(signals)
@@ -478,6 +541,9 @@ class Runner:
         # ---- drawing ----
         draw_face(frame, face, dz.eyes_closed)
         draw_objects(frame, obj.detections)
+        if self.gestures is not None:
+            from monitor.hands import draw_hands
+            draw_hands(frame, self.last_hands)
         self.alerts.draw_banner(frame, behavior, conf)
         if not getattr(self.args, "dashboard", False):
             lines = [f"State: {behavior} ({conf:.0%})",
@@ -526,11 +592,12 @@ class Runner:
     def finish(self):
         if getattr(self, "background", None) is not None:
             self.background.close()
+        if getattr(self, "hand_background", None) is not None:
+            self.hand_background.close()
+        if getattr(self, "hand_tracker", None) is not None:
+            self.hand_tracker.close()
         if self.logger is None:
-            if self.args.test_mode:
-                print("Test mode session ended; nothing was saved.")
-            else:
-                print("Session ended before calibration finished; nothing was saved.")
+            print("Session ended before calibration finished; nothing was saved.")
             return
         self._close_event()
         c = self.calib or {}
