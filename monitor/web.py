@@ -50,12 +50,15 @@ class StatsRunner:
                 return str(candidates[-1])
         return None
 
-    def drivers(self):
+    def sessions(self):
         path = self.data_dir / "sessions.csv"
         if not path.exists():
             return []
         with path.open(newline="", encoding="utf-8-sig") as handle:
-            return sorted({row["Driver_ID"] for row in csv.DictReader(handle) if row.get("Driver_ID")})
+            return list(csv.DictReader(handle))
+
+    def drivers(self):
+        return sorted({row["Driver_ID"] for row in self.sessions() if row.get("Driver_ID")})
 
     def results(self, output_dir=None):
         output_dir = output_dir or self.output_dir
@@ -67,9 +70,20 @@ class StatsRunner:
                     tables[path.stem] = list(csv.DictReader(handle))
                 modified = path.stat().st_mtime
                 updated = modified if updated is None else max(updated, modified)
+        sessions = self.sessions()
+        # Stat 6 rounds minutes and sorts by risk. Keep exact durations and trip order.
+        trips = {row["Session_ID"]: row for row in sessions if row.get("Test_Mode") != "1"}
+        scores = {row["Session"]: row["Risk_Score"] for row in tables.get("stat8_session_scores", [])}
+        overview = []
+        for row in tables.get("stat6_session_comparison", []):
+            trip = trips.get(row["Session"])
+            if trip and trip["Driver_ID"] == row["Driver"]:
+                overview.append(dict(row, Duration_s=trip["Duration_s"], Start_Time=trip["Start_Time"],
+                                     Score=scores.get(row["Session"])))
         return {
             "tables": tables,
-            "drivers": self.drivers(),
+            "overview": sorted(overview, key=lambda row: row["Start_Time"]),
+            "drivers": sorted({row["Driver_ID"] for row in sessions if row.get("Driver_ID")}),
             "updated": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(updated)) if updated else None,
             "r_available": self.find_rscript() is not None,
         }

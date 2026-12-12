@@ -431,6 +431,7 @@
     ui.historyRows.querySelectorAll("tr[data-search]").forEach((row) => {
       row.hidden = Boolean(query) && !row.dataset.search.includes(query);
     });
+    updateSelectAll();
   }
 
   function updateDeleteButton() {
@@ -444,6 +445,7 @@
     ui.selectAllSessions.checked = false;
     ui.selectAllSessions.indeterminate = false;
     if (!items.length) {
+      updateSelectAll();
       const row = document.createElement("tr");
       const cell = document.createElement("td");
       cell.className = "table-empty";
@@ -481,7 +483,7 @@
         else selectedSessions.delete(sessionId);
         row.classList.toggle("selected-row", checkbox.checked);
         updateDeleteButton();
-        updateSelectAll(items);
+        updateSelectAll();
       });
       selectCell.appendChild(checkbox);
       row.appendChild(selectCell);
@@ -507,18 +509,21 @@
       detailButton.type = "button";
       detailButton.className = "table-detail-button";
       detailButton.textContent = "View";
+      detailButton.setAttribute("aria-label", `View session ${sessionId}`);
       detailButton.addEventListener("click", () => showSessionDetails(sessionId));
       detailCell.appendChild(detailButton);
       row.appendChild(detailCell);
       ui.historyRows.appendChild(row);
     }
     applyHistoryFilter();
-    updateSelectAll(items);
     updateDeleteButton();
   }
 
-  function updateSelectAll(items) {
-    const ids = items.map((item) => item.Session_ID);
+  function updateSelectAll() {
+    const visible = ui.historyRows.querySelectorAll("tr[data-session]:not([hidden])");
+    const ids = Array.from(visible, (row) => row.dataset.session);
+    byId("noHistoryMatches").hidden = ids.length > 0 || !ui.historyRows.querySelector("[data-session]");
+    ui.selectAllSessions.disabled = !ids.length;
     const selectedCount = ids.filter((id) => selectedSessions.has(id)).length;
     ui.selectAllSessions.checked = ids.length > 0 && selectedCount === ids.length;
     ui.selectAllSessions.indeterminate = selectedCount > 0 && selectedCount < ids.length;
@@ -633,6 +638,7 @@
         body: JSON.stringify({ session_ids: ids }),
       });
       for (const id of result.deleted_sessions) selectedSessions.delete(id);
+      document.dispatchEvent(new Event("sessions-deleted"));
       ui.historyDetail.hidden = true;
       await loadHistory();
     } catch (error) {
@@ -747,6 +753,10 @@
   ui.stop.addEventListener("click", stopSession);
   ui.topStop.addEventListener("click", stopSession);
   window.addEventListener("hashchange", showRoute);
+  document.querySelector(".skip-link").addEventListener("click", (event) => {
+    event.preventDefault();
+    byId("content").focus();
+  });
   ui.trueLabelButtons.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-label]");
     if (button && !button.disabled) setTrueLabel(button.dataset.label);
@@ -757,11 +767,17 @@
   ui.recalibrate.addEventListener("click", () => postCommand("recalibrate"));
   ui.mute.addEventListener("click", () => postCommand("toggle_audio"));
   ui.file.addEventListener("change", () => {
+    byId("clearVideo").hidden = !ui.file.files.length;
     ui.uploadName.textContent = ui.file.files[0]
       ? ui.file.files[0].name
       : defaults.video
         ? `Command-line video: ${defaults.video.split(/[\\/]/).pop()}`
         : "Optional. MP4, MOV, AVI or MKV, up to 512 MB.";
+  });
+  byId("clearVideo").addEventListener("click", () => {
+    ui.file.value = "";
+    ui.file.dispatchEvent(new Event("change"));
+    ui.file.focus();
   });
   ui.testMode.addEventListener("change", updateLabelButtons);
   ui.recognizeFace.addEventListener("change", updateFaceHint);
@@ -801,7 +817,7 @@
   ui.selectAllSessions.addEventListener("change", () => {
     ui.selectAllSessions.indeterminate = false;
     let limitReached = false;
-    ui.historyRows.querySelectorAll("tr[data-session]").forEach((row) => {
+    ui.historyRows.querySelectorAll("tr[data-session]:not([hidden])").forEach((row) => {
       const checkbox = row.querySelector('input[type="checkbox"]');
       const shouldSelect = ui.selectAllSessions.checked;
       if (shouldSelect && !selectedSessions.has(row.dataset.session)
@@ -815,11 +831,7 @@
       else selectedSessions.delete(row.dataset.session);
       row.classList.toggle("selected-row", checkbox.checked);
     });
-    const pageItems = Array.from(
-      ui.historyRows.querySelectorAll("tr[data-session]"),
-      (row) => ({ Session_ID: row.dataset.session }),
-    );
-    updateSelectAll(pageItems);
+    updateSelectAll();
     updateDeleteButton();
     if (limitReached) {
       ui.historyError.textContent = `Select no more than ${maxSelectedSessions} sessions at a time.`;

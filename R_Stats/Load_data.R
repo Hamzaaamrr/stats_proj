@@ -2,9 +2,10 @@
 #set working directory to this folder first: Session > Set Working Directory > To Source File Location
 
 
-sessions <- read.csv("../data/sessions.csv")
-events <- read.csv("../data/events.csv")
-samples <- read.csv("../data/samples.csv")
+data_dir <- Sys.getenv("STATS_DATA_DIR", "../data")
+sessions <- read.csv(file.path(data_dir, "sessions.csv"), colClasses = c(Driver_ID = "character"))
+events <- read.csv(file.path(data_dir, "events.csv"), colClasses = c(Driver_ID = "character"))
+samples <- read.csv(file.path(data_dir, "samples.csv"), colClasses = c(Driver_ID = "character"))
 driver <- Sys.getenv("STATS_DRIVER")
 if (nzchar(driver)) {  
   sessions <- sessions[sessions$Driver_ID %in% driver, ]

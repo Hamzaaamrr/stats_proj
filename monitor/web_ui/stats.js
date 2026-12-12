@@ -4,6 +4,10 @@
   const ui = {
     panel: byId("statsPanel"),
     grid: byId("statsGrid"),
+    overview: byId("statsOverview"),
+    filters: byId("chartFilters"),
+    progress: byId("statsProgress"),
+    stale: byId("statsStale"),
     run: byId("runAnalysis"),
     updated: byId("statsUpdated"),
     driver: byId("statsDriver"),
@@ -731,23 +735,156 @@
     if (reportFor === sessionId) ui.report.replaceChildren(...reportView(sessionId, reportCache.get(sessionId)));
   }
 
-  // ---------- page ----------
-  function render() {
-    hideTip();
-    renderReport();
-    if (ui.driver.value && !table("stat6_session_comparison").length) {
-      ui.grid.replaceChildren(empty("No regular driving data for this driver."), accuracyCard());
+  // The overview and the comparison use the same calculations.
+  function summarize(rows) {
+    const total = (key) => rows.reduce((sum, row) => sum + (num(row[key]) || 0), 0);
+    const seconds = total("Duration_s");
+    const events = total("Risky_Events");
+    const rate = seconds ? fmt(events * 60 / seconds, 2) : null;
+    const scored = rows.filter((row) => num(row.Score) != null);
+    const average = scored.length ? total("Score") / scored.length : null;
+    const minutes = Math.floor(Math.round(seconds) / 60);
+    const time = minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+      : `${minutes}m ${Math.round(seconds) % 60}s`;
+    const metrics = [
+      ["Sessions", rows.length],
+      ["Driving time", time],
+      ["Risky events", events],
+      ["Average risk", fmt(average), scored.length ? `${scored.length} of ${rows.length} sessions scored` : "No scored sessions"],
+      ["Risky events per minute", rate ?? "—"],
+    ];
+    return { metrics, events, scored, total, rate };
+  }
+
+  function insights(rows, summary) {
+    const notes = [];
+    const risky = BEHAVIORS.filter((name) => name !== "Normal");
+    const highest = Math.max(...risky.map(summary.total));
+    if (!summary.events) notes.push("No risky events were recorded.");
+    if (highest) {
+      const top = risky.filter((name) => summary.total(name) === highest);
+      notes.push(top.length === 1
+        ? `${top[0]} accounted for ${highest} of ${summary.events} risky events.`
+        : `${top.join(" and ")} tied for first with ${highest} events each.`);
+    }
+    if (summary.events && summary.rate) notes.push(`The average was ${summary.rate} risky events per minute.`);
+
+    // Compare consecutive scored drives only when they belong to one driver.
+    if (summary.scored.length >= 2 && rows.every((row) => row.Driver === rows[0].Driver)) {
+      const [before, after] = summary.scored.slice(-2);
+      const change = Number((after.Score - before.Score).toFixed(1));
+      const trend = change ? `${change > 0 ? "rose" : "fell"} by ${Math.abs(change)} points` : "stayed the same";
+      notes.push(`Risk ${trend} between the last two scored drives, ${before.Session} (${before.Score}) and ${after.Session} (${after.Score}).`);
+    }
+    return el("div", { class: "stat-card insights" }, [
+      el("h3", { text: "Driving insights" }),
+      el("ul", {}, notes.map((text) => el("li", { text }))),
+    ]);
+  }
+
+  function driverComparison() {
+    // Comparison covers all sessions for each driver, regardless of the session filter.
+    const rows = ui.driver.value
+      ? [...data.overview, ...allResults.overview.filter((row) => row.Driver !== ui.driver.value)]
+      : allResults.overview;
+    const names = [...new Set(rows.map((row) => row.Driver))].sort();
+    const panel = el("div", { class: "stat-card" }, [el("h3", { text: "Compare drivers" })]);
+    if (names.length < 2) {
+      return el("p", { class: "comparison-hint", text: "To compare drivers, record a regular trip for a second driver and run analysis with All drivers selected." });
+    }
+    const picker = (label) => el("select", { "aria-label": label },
+      names.map((name) => el("option", { value: name, text: name })));
+    const left = picker("First driver");
+    const right = picker("Second driver");
+    left.value = names.includes(ui.driver.value) ? ui.driver.value : names[0];
+    right.value = names.find((name) => name !== left.value);
+    const body = el("tbody");
+    function update() {
+      const metrics = (name) => summarize(rows.filter((row) => row.Driver === name)).metrics;
+      const a = metrics(left.value);
+      const b = metrics(right.value);
+      body.replaceChildren(...a.map(([label, value], i) => el("tr", {}, [
+        el("th", { scope: "row", text: label }), el("td", { text: value }), el("td", { text: b[i][1] }),
+      ])));
+    }
+    // Selecting the opposite driver swaps the columns.
+    let previousLeft = left.value;
+    let previousRight = right.value;
+    function changeDriver(event) {
+      if (left.value === right.value) {
+        if (event.target === left) right.value = previousLeft;
+        else left.value = previousRight;
+      }
+      previousLeft = left.value;
+      previousRight = right.value;
+      update();
+    }
+    left.addEventListener("change", changeDriver);
+    right.addEventListener("change", changeDriver);
+    update();
+    panel.append(el("table", { class: "driver-comparison" }, [
+      el("thead", {}, el("tr", {}, [el("th", { text: "All sessions" }), el("th", {}, left), el("th", {}, right)])),
+      body,
+    ]), el("p", { class: "stat-source", text: "Average risk uses scored sessions only, on a scale of 0–100." }));
+    return panel;
+  }
+
+  function renderOverview() {
+    const rows = bySession(data.overview);
+    ui.overview.hidden = false;
+    if (!rows.length) {
+      ui.overview.replaceChildren(el("p", { class: "stat-note", text: "No analyzed trips for this selection. Run analysis to refresh the results." }));
       return;
     }
-    ui.grid.replaceChildren(
-      frequencyCard(), unsafeCard(), timeShareCard(), durationsCard(), patternsCard(),
-      confidenceCard(), comparisonCard(), riskCard(), accuracyCard(),
-    );
+    const summary = summarize(rows);
+    ui.overview.replaceChildren(tiles(summary.metrics.slice(0, 4)), insights(rows, summary), driverComparison());
+  }
+
+  // ---------- page ----------
+  const chartGroups = {
+    behavior: [frequencyCard, unsafeCard, durationsCard, patternsCard],
+    risk: [timeShareCard, comparisonCard, riskCard],
+    detection: [confidenceCard, accuracyCard],
+  };
+  function showChartGroup(group) {
+    hideTip();
+    for (const button of ui.filters.children) {
+      button.setAttribute("aria-pressed", String(button.dataset.group === group));
+    }
+    for (const chart of ui.grid.children) {
+      chart.hidden = group !== "all" && chart.dataset.group !== group;
+    }
+  }
+  ui.filters.addEventListener("click", (event) => {
+    if (event.target.dataset.group) showChartGroup(event.target.dataset.group);
+  });
+
+  function render() {
+    hideTip();
+    // Chart controls are rebuilt with their chart. Keep keyboard focus in place.
+    const focusIndex = Array.from(ui.grid.querySelectorAll("button")).indexOf(document.activeElement);
+    renderReport();
+    ui.filters.hidden = !table("stat6_session_comparison").length;
+    if (ui.filters.hidden) {
+      ui.grid.replaceChildren(accuracyCard());
+      return;
+    }
+    const charts = [];
+    for (const [group, builders] of Object.entries(chartGroups)) {
+      for (const build of builders) {
+        const chart = build();
+        chart.dataset.group = group;
+        charts.push(chart);
+      }
+    }
+    ui.grid.replaceChildren(...charts);
+    showChartGroup(ui.filters.querySelector('[aria-pressed="true"]').dataset.group);
+    if (focusIndex >= 0) ui.grid.querySelectorAll("button")[focusIndex]?.focus({ preventScroll: true });
   }
 
   function fillSessions() {
     const current = ui.session.value;
-    const ids = table("stat6_session_comparison").map((r) => r.Session).sort();
+    const ids = data.overview.map((r) => r.Session).sort();
     ui.session.replaceChildren(el("option", { value: "", text: "All sessions" }), ...ids.map((id) => el("option", { value: id, text: id })));
     ui.session.value = ids.includes(current) ? current : "";
   }
@@ -761,15 +898,18 @@
     ui.driver.disabled = !result.r_available;
     ui.session.disabled = false;
     ui.grid.hidden = false;
+    ui.progress.hidden = true;
+    ui.stale.hidden = result.overview.length === table("stat6_session_comparison").length;
     ui.run.textContent = "Run analysis";
     reportCache.clear(); // sessions may have been deleted or recorded since
-    ui.updated.textContent = result.updated ? `Last run ${new Date(result.updated.replace(" ", "T")).toLocaleString()}` : "Not run yet";
+    ui.updated.textContent = result.updated ? `Last analyzed ${new Date(result.updated.replace(" ", "T")).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"})}` : "No analysis yet";
     ui.run.disabled = !result.r_available;
     if (!result.r_available) {
       ui.error.textContent = "R was not found on this computer, so the analysis can't run from here.";
       ui.error.hidden = false;
     }
     fillSessions();
+    renderOverview();
     render();
   }
 
@@ -790,6 +930,7 @@
       ui.run.disabled = false;
       ui.run.textContent = "Run analysis";
       ui.grid.hidden = false;
+      ui.progress.hidden = true;
       ui.updated.textContent = "Results unavailable";
       ui.error.textContent = error.message;
       ui.error.hidden = false;
@@ -802,6 +943,10 @@
     ui.driver.disabled = true;
     ui.session.disabled = true;
     ui.grid.hidden = true;
+    ui.progress.hidden = false;
+    ui.filters.hidden = true;
+    ui.stale.hidden = true;
+    ui.overview.hidden = true;
     ui.report.hidden = true;
     hideTip();
     ui.run.disabled = true;
@@ -835,6 +980,7 @@
     }
     const known = [...ui.session.options].some((option) => option.value === sessionId);
     ui.session.value = known ? sessionId : "";
+    if (allResults) renderOverview();
     render();
     return known;
   }
@@ -844,6 +990,7 @@
     const { sessionId } = event.detail;
     location.hash = "#/stats";
     ui.driver.value = "";
+    showChartGroup("all");
     setBanner(`Session ${sessionId} is saved. Calculating its statistics...`);
     const ok = await runAnalysis();
     if (!ok) {
@@ -863,9 +1010,15 @@
     setBanner(focusSession(sessionId) ? `Showing session ${sessionId}.` : `Run the analysis to include session ${sessionId}.`);
   });
 
+  document.addEventListener("sessions-deleted", () => {
+    setBanner("");
+    ui.session.value = "";
+    load();
+  });
   ui.showAll.addEventListener("click", () => {
     ui.session.value = "";
     setBanner("");
+    renderOverview();
     render();
   });
   ui.run.addEventListener("click", runAnalysis);
@@ -878,6 +1031,7 @@
   });
   ui.session.addEventListener("change", () => {
     setBanner("");
+    renderOverview();
     render();
   });
   ui.grid.addEventListener("scroll", hideTip, true);

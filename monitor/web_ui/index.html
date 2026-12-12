@@ -44,7 +44,7 @@
         </a>
       </nav>
 
-      <p class="rail-note">Camera and session data stay on this computer.</p>
+      <p class="rail-note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>Camera and session data stay on this computer.</p>
     </aside>
 
     <div class="workspace">
@@ -53,7 +53,7 @@
         <div class="topbar-right">
           <span class="status-pill" id="connectionStatus" data-state="ready"><i></i><span>Ready</span></span>
           <span class="session-chip" id="sessionChip" hidden><span id="sessionId">No active session</span></span>
-          <a class="button button-primary top-action" id="topStart" href="#/start">New session</a>
+          <a class="button button-quiet top-action" id="topStart" href="#/start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New session</a>
           <button class="button button-stop top-action" id="topStop" type="button" hidden>
             <span class="stop-square" aria-hidden="true"></span> Stop session
           </button>
@@ -63,15 +63,15 @@
       <main id="content" tabindex="-1">
         <!-- PAGE: NEW SESSION -->
         <section class="page" data-page="start" aria-labelledby="startTitle">
+          <div class="page-intro page-head">
+            <h2 id="startTitle">Set up a drive</h2>
+            <p>Driver and camera settings are saved with each session for later comparison.</p>
+          </div>
           <div class="start-layout">
             <form id="settingsForm" class="setup-form" autocomplete="off">
-              <div class="page-intro">
-                <h2 id="startTitle">Set up a drive</h2>
-                <p>Tell the app who is driving and how the camera is placed. These details are saved with the session so you can compare results later.</p>
-              </div>
 
               <fieldset class="form-group">
-                <legend>Driver</legend>
+                <legend><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"/></svg>Driver</legend>
                 <div class="form-grid">
                   <label class="form-field">
                     <span>Driver ID</span>
@@ -90,7 +90,7 @@
                 <div class="option-list face-options">
                   <label class="switch-option">
                     <input id="recognizeFace" type="checkbox" checked><span class="switch"></span>
-                    <span><strong>Recognize the driver by face</strong><small>While calibrating, the app compares the face with saved drivers and picks the Driver ID for you.</small></span>
+                    <span><strong>Recognize the driver by face</strong><small>Match a saved face during calibration to fill in the driver ID.</small></span>
                   </label>
                   <label class="switch-option">
                     <input id="registerFace" type="checkbox"><span class="switch"></span>
@@ -105,7 +105,7 @@
               </fieldset>
 
               <fieldset class="form-group">
-                <legend>Camera</legend>
+                <legend><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3"/></svg>Camera</legend>
                 <div class="form-grid form-grid-3">
                   <label class="form-field">
                     <span>Camera number</span>
@@ -142,10 +142,11 @@
                   <span class="upload-action">Choose file</span>
                   <input id="videoFile" type="file" accept=".mp4,.mov,.avi,.mkv,video/*">
                 </label>
+                <button type="button" class="button button-quiet" id="clearVideo" hidden>Remove selected video</button>
               </fieldset>
 
               <fieldset class="form-group">
-                <legend>Options</legend>
+                <legend><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>Detection and alerts</legend>
                 <div class="option-list">
                   <label class="switch-option">
                     <input id="objectDetection" type="checkbox" checked><span class="switch"></span>
@@ -168,11 +169,21 @@
             </form>
 
             <aside class="start-card" aria-label="Start the session">
+              <svg class="calibration-guide" viewBox="0 0 288 106" fill="none" aria-hidden="true">
+                <g stroke="#565589" stroke-width="1.4"><path d="M0 88h288M0 72h288M40 88l50-37h25m133 37-50-37h-25M0 51h56l18-19h32m182 19h-56l-18-19h-32"/></g>
+                <g stroke="#dedbff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path fill="#393769" d="M87 103v-5q1-17 20-22l20-6 17 15 17-15 20 6q19 5 20 22v5"/>
+                  <path fill="#242152" d="M119 36q0-27 25-27t25 27l-3 19q-8 19-22 19t-22-19Z"/>
+                  <path d="m120 34 12-12q12 10 36 9M130 43h6m16 0h6m-18 17h8"/>
+                  <path d="M112 104a33 33 0 0 1 64 0" stroke-width="6" stroke="#9992ff"/>
+                </g>
+                <path d="M105 23V5h18m42 0h18v18m0 39v18h-18m-42 0h-18V62" stroke="#5be2ca" stroke-width="3" stroke-linejoin="round"/>
+              </svg>
               <h3>Before you start</h3>
               <ol class="checklist">
                 <li>Sit normally and face the road.</li>
-                <li>Keep your eyes open and look ahead for the first few seconds while the app calibrates.</li>
-                <li>Press Stop session when the drive is over. Your results open automatically.</li>
+                <li>Look ahead with your eyes open for a few seconds during calibration.</li>
+                <li>Select <strong>Stop session</strong> to save the drive and open your results.</li>
               </ol>
               <button class="button button-primary button-large" id="startButton" type="submit" form="settingsForm">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4.8v10.4L15 10 7 4.8Z" fill="currentColor"/></svg>
@@ -292,10 +303,10 @@
           </div>
 
           <div class="table-card">
-            <table class="data-table">
+            <table class="data-table session-list">
               <thead>
                 <tr>
-                  <th class="select-column"><input id="selectAllSessions" type="checkbox" aria-label="Select all sessions on this page"></th>
+                  <th class="select-column"><input id="selectAllSessions" type="checkbox" aria-label="Select all visible sessions"></th>
                   <th>Session</th>
                   <th>Driver</th>
                   <th>Started</th>
@@ -310,6 +321,7 @@
                 <tr><td class="table-empty" colspan="9">Loading sessions...</td></tr>
               </tbody>
             </table>
+            <p id="noHistoryMatches" role="status" hidden>No matches on this page. Try another driver or session ID.</p>
             <div class="table-foot">
               <span id="pageLabel">Page 1</span>
               <div class="pager">
@@ -342,8 +354,8 @@
         <section class="page" data-page="stats" id="statsPanel" aria-labelledby="statsTitle" hidden>
           <div class="page-head">
             <div class="page-intro">
-              <h2 id="statsTitle">Statistics</h2>
-              <p id="statsUpdated">Loading results...</p>
+              <h2 id="statsTitle">Driving overview</h2>
+              <p id="statsUpdated" role="status">Loading results...</p>
             </div>
             <div class="page-actions">
               <label class="select-inline">
@@ -362,9 +374,18 @@
             <button class="button button-quiet" id="statsShowAll" type="button">Show all sessions</button>
           </div>
           <p class="form-error" id="statsError" role="alert" hidden></p>
+          <p id="statsProgress" role="status" hidden>Analyzing saved sessions…</p>
+          <p class="notice" id="statsStale" hidden>Saved sessions have changed since the last analysis. Run analysis to refresh the charts.</p>
+          <section class="stats-overview no-print" id="statsOverview" aria-label="Driving overview" hidden></section>
           <section class="trip-report" id="tripReport" aria-labelledby="reportTitle" hidden></section>
+          <div class="chart-filters no-print" id="chartFilters" role="group" aria-label="Filter charts" hidden>
+            <button type="button" aria-pressed="true" data-group="all">All charts</button>
+            <button type="button" aria-pressed="false" data-group="behavior">Behavior</button>
+            <button type="button" aria-pressed="false" data-group="risk">Sessions &amp; risk</button>
+            <button type="button" aria-pressed="false" data-group="detection">Detection</button>
+          </div>
           <div class="stats-grid" id="statsGrid"></div>
-          <p class="footnote">Numbers are calculated by the R files in R_Stats and saved in R_Stats/output. The charts are drawn from those tables.</p>
+          <p class="footnote">The overview uses saved session times and R results. Run analysis with All drivers selected to refresh the comparison and charts.</p>
           <div class="chart-tooltip" id="chartTooltip" role="status" hidden></div>
         </section>
       </main>

@@ -68,7 +68,12 @@ def test_driver_statistics(client, tmp_path):
     for driver, session, behavior in [("001", "S01", "Normal"), ("002", "S02", "Drowsy")]:
         response = test_client.post("/api/stats/run", query_string={"driver": driver})
         assert response.status_code == 200, response.get_json()
-        tables = response.get_json()["tables"]
+        result = response.get_json()
+        tables = result["tables"]
+        assert len(result["overview"]) == 1
+        trip = result["overview"][0]
+        assert (trip["Driver"], trip["Session"], trip["Duration_s"]) == (driver, session, "30")
+        assert trip["Score"] is None  # Short trips count toward time, not average risk.
         assert [r["Session"] for r in tables["stat6_session_comparison"]] == [session]
         assert [r["Behavior"] for r in tables["stat1_frequency"] if r["Seconds"] != "0"] == [behavior]
     assert test_client.get("/api/stats").get_json() == original
