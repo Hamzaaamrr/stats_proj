@@ -30,8 +30,9 @@ HISTORY_FILES = (
 class StatsRunner:
     """Runs the R analysis (R_Stats/Run_all.R) and serves its CSV results."""
 
-    def __init__(self, stats_dir):
+    def __init__(self, stats_dir, data_dir=None):
         self.stats_dir = Path(stats_dir)
+        self.data_dir = Path(data_dir or self.stats_dir.parent / "data").resolve()
         self.output_dir = self.stats_dir / "output"
         self._lock = threading.Lock()
 
@@ -49,31 +50,49 @@ class StatsRunner:
                 return str(candidates[-1])
         return None
 
-    def results(self):
+    def drivers(self):
+        path = self.data_dir / "sessions.csv"
+        if not path.exists():
+            return []
+        with path.open(newline="", encoding="utf-8-sig") as handle:
+            return sorted({row["Driver_ID"] for row in csv.DictReader(handle) if row.get("Driver_ID")})
+
+    def results(self, output_dir=None):
+        output_dir = output_dir or self.output_dir
         tables = {}
         updated = None
-        if self.output_dir.is_dir():
-            for path in sorted(self.output_dir.glob("*.csv")):
+        if output_dir.is_dir():
+            for path in sorted(output_dir.glob("*.csv")):
                 with path.open(newline="", encoding="utf-8-sig") as handle:
                     tables[path.stem] = list(csv.DictReader(handle))
                 modified = path.stat().st_mtime
                 updated = modified if updated is None else max(updated, modified)
         return {
             "tables": tables,
+            "drivers": self.drivers(),
             "updated": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(updated)) if updated else None,
             "r_available": self.find_rscript() is not None,
         }
 
-    def run(self, timeout=120):
+    def run(self, timeout=120, driver=""):
         rscript = self.find_rscript()
         if rscript is None:
             raise RuntimeError("R was not found. Install R or add Rscript to PATH.")
         if not self._lock.acquire(blocking=False):
             raise RuntimeError("The analysis is already running.")
         try:
-            completed = subprocess.run(
-                [rscript, "--vanilla", "Run_all.R"], cwd=str(self.stats_dir),
-                capture_output=True, text=True, errors="replace", timeout=timeout)
+            # Run_all.R clears output before writing. Isolate filtered results.
+            with tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp) if driver else self.stats_dir
+                if driver:
+                    for script in self.stats_dir.glob("*.R"):
+                        shutil.copyfile(script, work / script.name)
+                completed = subprocess.run(
+                    [rscript, "--vanilla", "Run_all.R"], cwd=str(work),
+                    env=dict(os.environ, STATS_DATA_DIR=str(self.data_dir), STATS_DRIVER=driver),
+                    capture_output=True, text=True, errors="replace", timeout=timeout)
+                if completed.returncode == 0:
+                    return self.results(work / "output")
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError("The R analysis took too long and was stopped.") from exc
         finally:
@@ -391,7 +410,7 @@ def create_app(worker_factory, defaults=None, initial_video="", data_dir=None):
         data_dir = os.path.join(os.path.dirname(__file__), "..", "data")
     controller = WebSessionController(worker_factory, data_dir, initial_video)
     app.extensions["monitor_controller"] = controller
-    stats = StatsRunner(Path(__file__).resolve().parent.parent / "R_Stats")
+    stats = StatsRunner(Path(__file__).resolve().parent.parent / "R_Stats", data_dir)
     from monitor.identity import FaceBook
     faces = FaceBook(data_dir)
     defaults = defaults or {}
@@ -494,11 +513,13 @@ def create_app(worker_factory, defaults=None, initial_video="", data_dir=None):
 
     @app.post("/api/stats/run")
     def stats_run():
+        driver = request.args.get("driver", "")
+        if driver and driver not in stats.drivers():
+            return jsonify(error="Unknown driver."), 400
         try:
-            stats.run()
+            return jsonify(stats.run(driver=driver))
         except RuntimeError as exc:
             return jsonify(error=str(exc)), 409
-        return jsonify(stats.results())
 
     @app.post("/api/upload-video")
     def upload_video():

@@ -1,0 +1,363 @@
+1
+00:00:00,000 --> 00:00:05,600
+How does a phone in view become an alert, an event, and finally a bar on a chart?
+
+2
+00:00:05,600 --> 00:00:12,800
+We'll follow one example through Driver Monitor, using five saved sessions with the
+driver's name replaced.
+
+3
+00:00:12,800 --> 00:00:20,600
+This is an educational prototype. Use a stationary setup or recorded footage for
+demonstrations.
+
+4
+00:00:20,600 --> 00:00:28,200
+On Windows, install Python 3.11 and run the setup batch file once to prepare the
+environment.
+
+5
+00:00:28,200 --> 00:00:35,000
+Open the run batch file. The dashboard runs locally on port eighty seven sixty
+five.
+
+6
+00:00:35,000 --> 00:00:43,000
+Install R separately to run the statistical analysis. The camera models are already
+in the models folder.
+
+7
+00:00:43,000 --> 00:00:47,800
+Start with a driver ID and record whether the person wears glasses.
+
+8
+00:00:47,800 --> 00:00:56,400
+With permission, enable face saving once. Recognition compares the face with local
+profiles during calibration.
+
+9
+00:00:56,400 --> 00:01:03,000
+An unknown face falls back to the typed ID. Removing a profile keeps the driver's
+sessions.
+
+10
+00:01:03,000 --> 00:01:09,600
+Camera zero is the usual starting point. Try another number for a USB camera.
+
+11
+00:01:09,600 --> 00:01:14,600
+Record the camera angle and lighting so you can compare conditions later.
+
+12
+00:01:14,600 --> 00:01:22,200
+Choose a recorded video to replace the webcam. The dashboard accepts the four
+formats shown here.
+
+13
+00:01:22,200 --> 00:01:29,800
+Keep object detection on for phone, food, and drink checks. Switch it off for
+faster face tracking.
+
+14
+00:01:29,800 --> 00:01:36,200
+Sound alerts can beep or speak a warning in the browser. You can also run silently.
+
+15
+00:01:36,200 --> 00:01:43,200
+Leave test mode off for an ordinary session. Click Start monitoring when the camera
+is ready.
+
+16
+00:01:43,200 --> 00:01:50,400
+Look straight ahead with your eyes open. MediaPipe tracks facial landmarks during
+calibration.
+
+17
+00:01:50,400 --> 00:01:58,400
+Eye aspect ratio measures eyelid opening relative to eye width. Here we use the
+first session's baseline.
+
+18
+00:01:58,400 --> 00:02:05,800
+The app also records your neutral head angles. Press C to recalibrate if the camera
+moves.
+
+19
+00:02:05,800 --> 00:02:14,200
+Below three quarters of the baseline, the eyes count as closed. A continuous second
+and a half triggers Drowsy.
+
+20
+00:02:14,200 --> 00:02:21,400
+The app also checks how often the eyes are closed. Thirty percent or more can
+trigger the same warning.
+
+21
+00:02:21,400 --> 00:02:29,000
+More than twenty five blinks per minute is a third trigger. Both rolling checks
+need thirty seconds of data.
+
+22
+00:02:29,000 --> 00:02:37,200
+Head direction is measured relative to calibration. Turning beyond twenty degrees
+sideways crosses the yaw threshold.
+
+23
+00:02:37,200 --> 00:02:43,800
+Looking up or down has a separate limit of eighteen degrees. Roll is recorded as
+well.
+
+24
+00:02:43,800 --> 00:02:51,600
+The direction must stay away for two seconds. Losing the face for two seconds also
+triggers Distracted.
+
+25
+00:02:51,600 --> 00:02:58,400
+The object model checks alternate frames. A visible phone can count anywhere in the
+image.
+
+26
+00:02:58,400 --> 00:03:05,200
+Food and drinks need to be near the face. A nearby hand can support a weaker drink
+detection.
+
+27
+00:03:05,200 --> 00:03:14,000
+The detector smooths its results. In a full window of fifteen checks, nine positive
+detections meet the threshold.
+
+28
+00:03:14,000 --> 00:03:21,200
+A second detector follows hands. A gripping hand at the ear for three seconds
+suggests a call.
+
+29
+00:03:21,200 --> 00:03:28,000
+For drinking, it looks for a grip at the mouth and a backward head tilt lasting six
+tenths of a second.
+
+30
+00:03:28,000 --> 00:03:36,200
+A brief gripping motion at the mouth followed by chewing within ten seconds
+suggests eating. These clues can be wrong.
+
+31
+00:03:36,200 --> 00:03:44,400
+If several detectors fire, drowsiness takes priority over phone use, which takes
+priority over distraction.
+
+32
+00:03:44,400 --> 00:03:50,800
+Drinking and eating come next. The state returns to Normal when no warning remains.
+
+33
+00:03:50,800 --> 00:03:57,600
+A short hold reduces flicker. The default gap between alert beeps is four seconds.
+
+34
+00:03:57,600 --> 00:04:05,400
+Here's a reconstruction of the second event in session one. The phone alert appears
+even with the head facing forward.
+
+35
+00:04:05,400 --> 00:04:13,000
+Eighty percent is the detector's average confidence for this event. It doesn't tell
+us how often the app is right.
+
+36
+00:04:13,000 --> 00:04:21,200
+Below the warning, check eye openness, blink rate, eye closure over the last
+minute, and head direction.
+
+37
+00:04:21,200 --> 00:04:28,800
+For a labeled trial, turn on test mode before starting. Have an observer mark what
+really happens.
+
+38
+00:04:28,800 --> 00:04:35,000
+For example, press three when phone use begins and zero when the person returns to
+normal.
+
+39
+00:04:35,000 --> 00:04:43,200
+The app saves these labels separately from predictions. R reserves test sessions
+for accuracy analysis.
+
+40
+00:04:43,200 --> 00:04:48,600
+Press M to toggle sound. The visual warning remains available.
+
+41
+00:04:48,600 --> 00:04:54,600
+If the driver changes position, use Recalibrate to establish a new baseline.
+
+42
+00:04:54,600 --> 00:05:03,000
+Click Stop session, or press Q or Escape. The logger closes the last event and
+writes the session summary.
+
+43
+00:05:03,000 --> 00:05:10,200
+The sessions file holds the driver, conditions, calibration values, duration, and
+event totals.
+
+44
+00:05:10,200 --> 00:05:18,200
+Each continuous stretch in one state becomes an event, including Normal. The row
+records timing and the trigger.
+
+45
+00:05:18,200 --> 00:05:27,200
+About once a second, the app saves a snapshot with measurements and predictions.
+This is how we estimate time shares.
+
+46
+00:05:27,200 --> 00:05:35,000
+Open Sessions. Search the current page by driver or session, then choose View to
+inspect a drive.
+
+47
+00:05:35,000 --> 00:05:41,800
+Refresh reloads the list. Use the arrows to move between pages as the collection
+grows.
+
+48
+00:05:41,800 --> 00:05:50,200
+Deletion removes selected sessions and their linked events and samples. The
+dashboard blocks deletion during monitoring.
+
+49
+00:05:50,200 --> 00:05:55,200
+Session one begins with almost twenty nine seconds of normal activity.
+
+50
+00:05:55,200 --> 00:06:03,000
+Two phone events follow, separated by a short return to normal. Both point to the
+cell phone detector.
+
+51
+00:06:03,000 --> 00:06:10,800
+That adds up to seven point eight seven seconds of phone alerts. Choose See
+statistics for a trip summary.
+
+52
+00:06:10,800 --> 00:06:16,400
+Choose one session to see its report and filter the charts that support that
+selection.
+
+53
+00:06:16,400 --> 00:06:24,200
+The orange segments show when phone use was flagged. The longest warning lasted
+about four point six seconds.
+
+54
+00:06:24,200 --> 00:06:32,000
+Print report opens the browser's print dialog. Show all sessions returns to the
+wider comparison.
+
+55
+00:06:32,000 --> 00:06:40,400
+Run analysis calls the R scripts. In this checkout the time pattern step stops
+because the minute field is missing.
+
+56
+00:06:40,400 --> 00:06:49,800
+For these charts, a separate copy derives minutes from elapsed seconds, marks risky
+events, and sets behavior categories.
+
+57
+00:06:49,800 --> 00:06:58,000
+The scripts write result tables here. Check that the session IDs match your logs
+before using saved results.
+
+58
+00:06:58,000 --> 00:07:06,200
+Across five sessions, the app flagged phone use twenty four times. That's almost a
+quarter of all events.
+
+59
+00:07:06,200 --> 00:07:15,200
+By sampled time, phone use accounts for only thirteen point three percent. The two
+percentages answer different questions.
+
+60
+00:07:15,200 --> 00:07:23,200
+Normal accounts for seventy one point seven percent of samples. No sample was
+classified as drinking.
+
+61
+00:07:23,200 --> 00:07:30,600
+Compare time shares within each session, then examine how long individual drowsy
+and distracted events lasted.
+
+62
+00:07:30,600 --> 00:07:38,800
+The time analysis groups samples by minute and by half. Here the two halves have
+similar shares of flagged activity.
+
+63
+00:07:38,800 --> 00:07:46,800
+Compare confidence by behavior. To compare drives of different lengths, use risky
+events per minute.
+
+64
+00:07:46,800 --> 00:07:55,800
+Normal gets zero points. Eating and drinking get one, distraction gets two, and
+phone use and drowsiness get three.
+
+65
+00:07:55,800 --> 00:08:04,600
+R divides total points by the maximum possible and scales to a hundred. Session one
+has too few samples to qualify.
+
+66
+00:08:04,600 --> 00:08:12,400
+Session three scores highest here. The same formula also summarizes eligible
+samples by driver.
+
+67
+00:08:12,400 --> 00:08:21,800
+A confusion matrix compares true labels with predictions. These five sessions have
+no test labels, so accuracy is unknown.
+
+68
+00:08:21,800 --> 00:08:29,800
+The chi square test asks whether the mix of flagged behaviors differs across
+drivers, or across sessions for one driver.
+
+69
+00:08:29,800 --> 00:08:38,400
+The second test compares event durations across behaviors. Five sessions from one
+driver limit what we can conclude.
+
+70
+00:08:38,400 --> 00:08:46,000
+The desktop option opens the alternative dashboard. The browser version also
+supports a custom port.
+
+71
+00:08:46,000 --> 00:08:54,200
+For a recorded clip without a dashboard, use headless mode. Add a driver ID or
+disable audio as needed.
+
+72
+00:08:54,200 --> 00:09:03,000
+Adjust thresholds in the configuration file. The test suite checks the
+implementation separately from detection accuracy.
+
+73
+00:09:03,000 --> 00:09:08,800
+Low light, sunglasses, and hidden objects can all affect what the camera detects.
+
+74
+00:09:08,800 --> 00:09:16,000
+We traced two phone alerts from a single drive to the event log, then compared them
+with the full set of sessions.
+
+75
+00:09:16,000 --> 00:09:24,400
+To find out how reliable those alerts are, collect labeled trials across more
+people and conditions in a stationary setup.

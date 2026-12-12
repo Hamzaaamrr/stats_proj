@@ -23,7 +23,7 @@ result
 barplot(result$Per_Minute, names.arg = result$Session, col = "tomato",
         main = "Risky events per minute (riskiest first)", ylab = "Events per minute")
 
-barplot(t(by_behavior), col = c("red", "orange", "purple", "blue", "darkgreen")[1:ncol(by_behavior)],
+if (ncol(by_behavior) > 0) barplot(t(by_behavior), col = c("red", "orange", "purple", "blue", "darkgreen")[1:ncol(by_behavior)],
         main = "Risky events per session by type", ylab = "Events",
         legend.text = colnames(by_behavior), args.legend = list(x = "topright", cex = 0.7))
 

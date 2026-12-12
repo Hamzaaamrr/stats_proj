@@ -17,6 +17,5 @@ if (nrow(samples) == 0) {
   source("Stat5_confidence.R")
   source("Stat6_session_comparison.R")
   source("Stat8_risk_score.R")
-  source("Stat9_tests.R")
 }
 source("Stat7_accuracy.R") #uses only test-mode drives

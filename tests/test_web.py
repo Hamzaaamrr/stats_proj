@@ -5,7 +5,7 @@ import os
 import pytest
 
 from monitor.logger import EVENT_FIELDS, SAMPLE_FIELDS, SESSION_FIELDS
-from monitor.web import create_app
+from monitor.web import StatsRunner, create_app
 
 
 class FakeWorker:
@@ -48,6 +48,30 @@ def client(tmp_path):
     app.testing = True
     with app.test_client() as test_client:
         yield test_client, workers
+
+
+@pytest.mark.skipif(not StatsRunner.find_rscript(), reason="Requires R")
+def test_driver_statistics(client, tmp_path):
+    test_client, _ = client
+    for name, fields in [("sessions", SESSION_FIELDS), ("events", EVENT_FIELDS),
+                         ("samples", SAMPLE_FIELDS)]:
+        with (tmp_path / f"{name}.csv").open("w", newline="") as handle:
+            writer = csv.DictWriter(handle, fields, extrasaction="ignore")
+            writer.writeheader()
+            for session, driver, behavior in [("S01", "001", "Normal"), ("S02", "002", "Drowsy")]:
+                writer.writerow(dict(Session_ID=session, Driver_ID=driver, Behavior=behavior,
+                                     Test_Mode=0, Duration_s=30, Time_s=1, Confidence=0.9))
+
+    original = test_client.get("/api/stats").get_json()
+    assert original["drivers"] == ["001", "002"]
+    assert test_client.post("/api/stats/run?driver=unknown").status_code == 400
+    for driver, session, behavior in [("001", "S01", "Normal"), ("002", "S02", "Drowsy")]:
+        response = test_client.post("/api/stats/run", query_string={"driver": driver})
+        assert response.status_code == 200, response.get_json()
+        tables = response.get_json()["tables"]
+        assert [r["Session"] for r in tables["stat6_session_comparison"]] == [session]
+        assert [r["Behavior"] for r in tables["stat1_frequency"] if r["Seconds"] != "0"] == [behavior]
+    assert test_client.get("/api/stats").get_json() == original
 
 
 def valid_settings(**changes):

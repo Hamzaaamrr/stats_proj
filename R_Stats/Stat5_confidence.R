@@ -25,7 +25,7 @@ colors = c("Normal" = "grey60", "Drowsy" = "red", "Using Phone" = "orange",
 boxplot(Confidence ~ Behavior, data = conf, col = colors[levels(conf$Behavior)],
         main = "Confidence scores per behavior", ylab = "Confidence (0-1)")
 
-hist(conf$Confidence[conf$Behavior != "Normal"], col = "tomato",
+if (any(conf$Behavior != "Normal")) hist(conf$Confidence[conf$Behavior != "Normal"], col = "tomato",
      main = "Confidence of risky detections", xlab = "Confidence")
 
 if (interactive()) View(result)

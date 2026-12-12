@@ -5,21 +5,17 @@
 sessions <- read.csv("../data/sessions.csv")
 events <- read.csv("../data/events.csv")
 samples <- read.csv("../data/samples.csv")
+driver <- Sys.getenv("STATS_DRIVER")
+if (nzchar(driver)) {  
+  sessions <- sessions[sessions$Driver_ID %in% driver, ]
+  events <- events[events$Session_ID %in% sessions$Session_ID, ]
+  samples <- samples[samples$Session_ID %in% sessions$Session_ID, ]
+}
 dir.create("output", showWarnings = FALSE) #all result tables go in R_Stats/output
-
-table(events$Behavior)
-if (interactive()) View(events)
-head(samples) #first 6 rows
-nrow(sessions) #number of sessions
-nrow(events)   #number of events
-nrow(samples)  #number of seconds recorded
-colnames(events)
-
 behaviors = c("Normal", "Drowsy", "Using Phone", "Distracted", "Drinking", "Eating")
 events$Behavior = factor(events$Behavior, levels = behaviors)
 samples$Behavior = factor(samples$Behavior, levels = behaviors)
-
-events$Risky = events$Behavior != "Normal" #TRUE if risky
+events$Risky = events$Behavior != "Normal"
 samples$Minute = samples$Time_s / 60
 
 #test-mode drives are acted on purpose: keep them only for accuracy (Stat 7)

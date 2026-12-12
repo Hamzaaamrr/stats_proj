@@ -6,6 +6,7 @@
     grid: byId("statsGrid"),
     run: byId("runAnalysis"),
     updated: byId("statsUpdated"),
+    driver: byId("statsDriver"),
     session: byId("statsSession"),
     error: byId("statsError"),
     tip: byId("chartTooltip"),
@@ -28,6 +29,8 @@
   const SERIES_B = "#f47230";
 
   let data = { tables: {} };
+  let allResults;
+  let requestId = 0;
   const state = {
     freq: { measure: "time", unit: "percent" },
     unsafe: { hidden: new Set() },
@@ -499,7 +502,7 @@
 
   function confidenceCard() {
     const rows = table("stat5_confidence");
-    if (!rows.length) return card({ title: "Confidence per behavior", source: "Stat5_confidence.R", body: empty("Run the analysis.") });
+    if (!rows.length) return card({ title: "Confidence per behavior", source: "Stat5_confidence.R", body: empty("No confidence scores available.") });
     const lowest = rows.reduce((a, b) => (num(b.Mean) < num(a.Mean) ? b : a));
     return card({
       title: "Confidence per behavior", source: "Stat5_confidence.R",
@@ -598,29 +601,6 @@
       ]),
       note: "Rows = what the driver was really doing, columns = what the app said (row %). Precision: when the app says it, how often it is right. Recall: how much of the real behavior it caught.",
       table: rTable(scores),
-    });
-  }
-
-  function testsCard() {
-    const rows = table("stat9_tests");
-    if (!rows.length) return card({ title: "Are the differences real?", source: "Stat9_tests.R", body: empty("Run the analysis.") });
-    const list = el("div", { class: "test-list" }, rows.map((r) => {
-      const missing = num(r.p_value) == null;
-      const yes = r.Answer.startsWith("YES");
-      return el("div", { class: "test-row" }, [
-        el("div", {}, [el("strong", { text: r.Question }),
-          el("span", { text: missing ? `${r.Test} test, needs more varied data` : `${r.Test} test, p = ${r.p_value}` })]),
-        el("span", {
-          class: "band-badge",
-          "data-band": missing ? "None" : yes ? "High" : "Low",
-          text: missing ? "Not enough data yet" : yes ? "Real difference" : "Could be chance",
-        }),
-      ]);
-    }));
-    return card({
-      title: "Are the differences real?", source: "Stat9_tests.R", body: list,
-      note: "Rule: p < 0.05 means the difference is probably real. With few sessions, big differences are needed to pass.",
-      table: rTable(rows),
     });
   }
 
@@ -755,9 +735,13 @@
   function render() {
     hideTip();
     renderReport();
+    if (ui.driver.value && !table("stat6_session_comparison").length) {
+      ui.grid.replaceChildren(empty("No regular driving data for this driver."), accuracyCard());
+      return;
+    }
     ui.grid.replaceChildren(
       frequencyCard(), unsafeCard(), timeShareCard(), durationsCard(), patternsCard(),
-      confidenceCard(), comparisonCard(), riskCard(), testsCard(), accuracyCard(),
+      confidenceCard(), comparisonCard(), riskCard(), accuracyCard(),
     );
   }
 
@@ -768,8 +752,16 @@
     ui.session.value = ids.includes(current) ? current : "";
   }
 
-  function showResults(result) {
+  function showResults(result, driver = "") {
+    if (!driver) allResults = result;
     data = result;
+    ui.driver.replaceChildren(el("option", { value: "", text: "All drivers" }),
+      ...result.drivers.map((name) => el("option", { value: name, text: name })));
+    ui.driver.value = driver;
+    ui.driver.disabled = !result.r_available;
+    ui.session.disabled = false;
+    ui.grid.hidden = false;
+    ui.run.textContent = "Run analysis";
     reportCache.clear(); // sessions may have been deleted or recorded since
     ui.updated.textContent = result.updated ? `Last run ${new Date(result.updated.replace(" ", "T")).toLocaleString()}` : "Not run yet";
     ui.run.disabled = !result.r_available;
@@ -789,9 +781,15 @@
   }
 
   async function load() {
+    const id = ++requestId;
     try {
-      showResults(await call("/api/stats"));
+      const result = await call("/api/stats");
+      if (id === requestId) showResults(result);
     } catch (error) {
+      if (id !== requestId) return;
+      ui.run.disabled = false;
+      ui.run.textContent = "Run analysis";
+      ui.grid.hidden = false;
       ui.updated.textContent = "Results unavailable";
       ui.error.textContent = error.message;
       ui.error.hidden = false;
@@ -799,20 +797,29 @@
   }
 
   async function runAnalysis() {
+    const id = ++requestId;
+    const driver = ui.driver.value;
+    ui.driver.disabled = true;
+    ui.session.disabled = true;
+    ui.grid.hidden = true;
+    ui.report.hidden = true;
+    hideTip();
     ui.run.disabled = true;
     ui.run.textContent = "Running R...";
     ui.error.hidden = true;
     try {
-      showResults(await call("/api/stats/run", { method: "POST" }));
+      const query = driver ? `?driver=${encodeURIComponent(driver)}` : "";
+      const result = await call("/api/stats/run" + query, { method: "POST" });
+      if (id !== requestId) return false;
+      showResults(result, driver);
       return true;
     } catch (error) {
-      await load(); // show whatever results R did manage to save
+      if (id !== requestId) return false;
+      if (allResults) showResults(allResults);
+      else await load();
       ui.error.textContent = error.message;
       ui.error.hidden = false;
       return false;
-    } finally {
-      ui.run.disabled = false;
-      ui.run.textContent = "Run analysis";
     }
   }
 
@@ -822,6 +829,10 @@
   }
 
   function focusSession(sessionId) {
+    if (ui.driver.value && allResults) {
+      ++requestId;
+      showResults(allResults);
+    }
     const known = [...ui.session.options].some((option) => option.value === sessionId);
     ui.session.value = known ? sessionId : "";
     render();
@@ -832,6 +843,7 @@
   document.addEventListener("session-saved", async (event) => {
     const { sessionId } = event.detail;
     location.hash = "#/stats";
+    ui.driver.value = "";
     setBanner(`Session ${sessionId} is saved. Calculating its statistics...`);
     const ok = await runAnalysis();
     if (!ok) {
@@ -857,6 +869,13 @@
     render();
   });
   ui.run.addEventListener("click", runAnalysis);
+  ui.driver.addEventListener("change", () => {
+    setBanner("");
+    ui.error.hidden = true;
+    ui.session.value = "";
+    if (ui.driver.value) runAnalysis();
+    else showResults(allResults);
+  });
   ui.session.addEventListener("change", () => {
     setBanner("");
     render();

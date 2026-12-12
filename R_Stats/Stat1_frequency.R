@@ -10,7 +10,6 @@ percent = round(prop.table(freq) * 100, 1) #percentage of all events
 percent
 
 
-pie(freq[freq > 0], main = "Share of events") #pie without the 0 ones
 
 #PART B: by TIME spent (from samples.csv, each row = 1 second)
 seconds = table(samples$Behavior) #seconds spent in each behavior
