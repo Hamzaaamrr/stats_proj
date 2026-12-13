@@ -1,0 +1,128 @@
+
+<section data-admin-page="overview" id="adminOverview" data-report="{{ report|tojson|forceescape }}">
+  <div class="admin-heading">
+    <div>
+      <h1>Admin overview</h1>
+      <p>All completed sessions on this computer. <button type="button" class="text-link" id="refreshAdmin">Refresh</button></p>
+    </div>
+    <a class="button button-primary" href="#exports">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+      Export data
+    </a>
+  </div>
+  <dl class="admin-metrics portal-box">
+    {% for label, value, note in [
+      ('Participants', report.people|length, 'Distinct driver IDs'),
+      ('Employees', report.employees, 'Enabled accounts'),
+      ('Sessions', report.files['sessions.csv'], ('1 test drive included' if report.tests == 1 else '%d test drives included'|format(report.tests))),
+      ('Monitoring time', report.time, 'Regular drives'),
+      ('Risky events', report.risky, 'Regular drives'),
+      ('Avg. safety', ('%g'|format(report.average) ~ '/100') if report.average is not none else '—', ('1 scored driver' if report.scored == 1 else '%d scored drivers'|format(report.scored)))
+    ] %}
+    <div><dt>{{ label }}</dt><dd {% if label == 'Avg. safety' %}data-safety-score="{{ report.average if report.average is not none else '' }}"{% endif %}>{{ value }}</dd><small>{{ note }}</small></div>
+    {% endfor %}
+  </dl>
+  <div class="admin-charts">
+    <section class="portal-box">
+      <div class="box-heading">
+        <h2>Risky behavior distribution</h2>
+        <div class="seg" aria-label="Measure behavior by" role="group">
+          <button type="button" data-measure="samples" aria-pressed="true">Time</button>
+          <button type="button" data-measure="events" aria-pressed="false">Events</button>
+        </div>
+      </div>
+      <p id="distributionNote"></p>
+      <div class="distribution">
+        <div class="donut">
+          <svg viewBox="0 0 120 120" aria-hidden="true" id="behaviorRing"></svg>
+          <div><strong id="donutValue"></strong><small id="donutLabel"></small></div>
+        </div>
+        <div id="behaviorLegend"></div>
+      </div>
+      <p class="chart-caption" id="behaviorDetail" aria-live="polite"></p>
+    </section>
+    <section class="portal-box">
+      <div class="box-heading">
+        <h2>Safety leaderboard</h2>
+        <a class="text-link" href="#compare">Compare drivers</a>
+      </div>
+      <p>Regular drives with at least 60 samples each.</p>
+      <ol class="rank-list">
+        {% for person in report.people if person.safety %}
+        <li>
+          <span class="rank">{{ loop.index }}</span>
+          <button class="text-link" data-profile="{{ person.driver }}">{{ person.name }}</button>
+          <progress value="{{ person.safety.score }}" max="100" aria-label="Safety score for {{ person.name }}"></progress>
+          <strong data-safety-score="{{ person.safety.score }}">{{ '%g'|format(person.safety.score) }}</strong>
+          <span class="band-badge" data-band="{{ person.safety.band }}">{{ person.safety.band }} risk</span>
+        </li>
+        {% else %}
+        <li class="admin-empty">No eligible sessions yet. Record at least 60 one-second samples in a regular drive to rank a participant.</li>
+        {% endfor %}
+      </ol>
+      <a class="text-link" href="#participants">View all participants ({{ report.people|length }}) →</a>
+    </section>
+  </div>
+  <section class="portal-box latest">
+    <div class="box-heading"><h2>Latest sessions</h2><a href="/employee#/sessions" class="text-link">Session history →</a></div>
+    <div class="table-scroll" id="recentSessions"></div>
+  </section>
+</section>
+
+<section data-admin-page="participants" hidden>
+  <div class="admin-heading">
+    <div><h1>Participants</h1><p>Select a name to view their profile, sessions and statistics.</p></div>
+    <a class="button button-primary" href="#compare">Compare drivers</a>
+  </div>
+  <div class="portal-box">
+    <label class="form-field directory-search">Find a participant<input type="search" id="participantSearch" placeholder="Name, email or driver ID"></label>
+    <div class="table-scroll" id="directory"></div>
+    <p class="chart-caption">A driver ID without a linked account is shown under its original name. Scores exclude test drives.</p>
+  </div>
+</section>
+
+<section data-admin-page="compare" hidden>
+  <h1>Compare participants</h1>
+  <p>Select two or more drivers. Results use regular drives only.</p>
+  <div class="portal-box">
+    <div class="box-heading"><h2 id="selectionCount">Participants</h2><button type="button" id="clearSelection" class="text-link">Clear selection</button></div>
+    <div id="compareChoices">
+      {% for person in report.people %}
+      <label><input type="checkbox" value="{{ loop.index0 }}" {% if loop.index <= 2 %}checked{% endif %}>{{ person.name }}
+      {% if person.driver != person.name %}<small>{{ person.driver }}</small>{% endif %}</label>
+      {% endfor %}
+    </div>
+    <div id="comparison" class="table-scroll"></div>
+    <p class="chart-caption">Behavior percentages use one-second samples. A dash means there is insufficient data.</p>
+  </div>
+</section>
+
+<section data-admin-page="exports" hidden>
+  <div class="admin-heading">
+    <div><h1>Export data</h1><p>Download the CSV files for completed sessions, including test drives.</p></div>
+    <a href="/admin/export/dataset.zip" class="button button-primary" download>Download all (.zip)</a>
+  </div>
+  <div class="portal-box exports-list">
+    {% for file, description in [('sessions.csv','One row per drive with driver ID, recording conditions, duration and event totals.'),('events.csv','Behavior changes, start and end times, confidence and alerts.'),('samples.csv','One-second observations, including measurements, predictions and test labels.')] %}
+    <div class="export-row">
+      <div><h2>{{ file }}</h2><p>{{ description }}</p></div>
+      <span>{{ report.files[file] }} rows</span>
+      <a href="/admin/export/{{ file }}" class="button button-quiet" aria-label="Download {{ file }}" download>Download CSV</a>
+    </div>
+    {% endfor %}
+    <p class="chart-caption">These files contain driver IDs. Account credentials, facial data and videos are excluded.</p>
+  </div>
+</section>
+<dialog id="participantDialog" aria-labelledby="participantTitle">
+  <div class="box-heading">
+    <h2 id="participantTitle"></h2>
+    <button class="button button-quiet" type="button" id="closeParticipant">Close</button>
+  </div>
+  <p id="profileIdentity"></p>
+  <dl id="profileStats" class="admin-metrics"></dl>
+  <h3>Time by behavior</h3>
+  <div id="profileBreakdown"></div>
+  <h3>Session history</h3>
+  <div id="profileSessions" class="table-scroll"></div>
+  <p class="chart-caption">Test drives appear in history only. Safety scores require at least 60 samples per drive.</p>
+</dialog>

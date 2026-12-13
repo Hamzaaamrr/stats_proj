@@ -1,0 +1,37 @@
+<div id="riskAlerts" role="alert"></div>
+<p id="catalogError" class="form-error" role="alert" hidden></p>
+<section class="page" data-page="overview" hidden>
+  <div class="page-head">
+    <div class="page-intro"><h2>Monitoring overview</h2><p>Live drivers and saved sessions on this computer.</p></div>
+    <button class="button button-quiet" id="staffRefresh">Refresh</button>
+  </div>
+  <div class="staff-totals">
+    {% for key,title in [('active','Active now'),('completed','Completed'),('pending','Pending review'),('flagged','Flagged'),('incidents','Saved incidents')] %}
+    <button data-total="{{ key }}"><span>{{ title }}</span><strong>—</strong></button>
+    {% endfor %}
+  </div>
+  <p class="staff-note">High risk flags start at 25 risk points (75 or lower on safety) after 60 samples. Test drives are excluded from flags.</p>
+  <div class="staff-split">
+    <section class="detail-card"><div class="detail-head"><h3>Active drivers</h3><a class="text-link" href="#/live">Live monitoring →</a></div>
+      <div id="staffDrivers"></div><p id="noDrivers" class="staff-empty">No active sessions. Driver cards will appear here when monitoring starts.</p>
+    </section>
+    <section class="detail-card"><div class="detail-head"><h3>Recent activity</h3><a class="text-link" href="#/sessions">Sessions →</a></div>
+      <p class="staff-note">Session starts, endings and risky behaviors lasting over 20 seconds.</p>
+      <div id="staffActivity" class="staff-scroll"></div>
+    </section>
+  </div>
+</section>
+<section class="page" data-page="grid" hidden>
+  <div class="page-head"><div class="page-intro"><h2>Camera grid · Coming soon</h2><p>Multi-camera viewing is planned. Use Live monitoring to switch between individual sessions.</p></div>
+  <a class="button button-primary" href="#/live">Open live monitoring</a></div>
+  <div class="grid-preview">{% for n in range(1,5) %}<div>Camera slot {{ n }}</div>{% endfor %}</div>
+</section>
+<section class="page" data-page="compare" hidden>
+  <div class="page-intro"><h2>Compare drives</h2><p>Select two sessions for the same driver. Behavior percentages use one-second samples.</p></div>
+  <div class="staff-fields">
+    <label class="form-field">Driver<select id="compareDriver"></select></label>
+    <label class="form-field">First session<select id="compareA"></select></label>
+    <label class="form-field">Second session<select id="compareB"></select></label>
+  </div>
+  <div id="compareResult" class="table-card"></div>
+</section>

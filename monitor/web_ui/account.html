@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ {'admin':'Admin dashboard','user':'My drives','login':('Create account' if signup or setup else 'Sign in')}[page] }} | Driver Monitor</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/account.js"></script>
+  <script src="/assets/driver-names.js" defer></script>
+  <script src="/assets/score-colors.js" defer></script>
+  {% if page == 'admin' and report is defined %}
+  <link rel="stylesheet" href="/assets/admin.css">
+  <script src="/assets/admin.js" defer></script>
+  {% endif %}
+  {% if page == 'user' %}
+  <link rel="stylesheet" href="/assets/insights.css">
+  <script src="/assets/insights.js" defer></script>
+  {% endif %}
+  {% if page != 'login' %}
+  <link rel="stylesheet" href="/assets/dashboard.css">
+  <script src="/assets/dashboard.js" defer></script>
+  {% endif %}
+</head>
+<body class="portal {{ page }}{% if page != 'login' %} dashboard{% endif %}" data-role="{{ g.account.role if g.account else '' }}" data-driver-names="{{ driver_names|tojson|forceescape }}">
+  {% if page != 'login' %}
+  <a class="skip-link" href="#content">Skip to content</a>
+  <div class="shell">
+    {% include "navigation.html" %}
+    <div class="workspace">
+      <header class="topbar">
+        <h1 class="page-title" id="dashboardTitle">{{ 'Overview' if page == 'admin' else 'My drives' }}</h1>
+        <div class="topbar-right">{% include "controls.html" %}</div>
+      </header>
+  {% else %}
+  <header class="portal-header">
+    <strong class="wordmark"><svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="16" cy="16" r="12"/><circle cx="16" cy="16" r="3"/><path d="M4 14L13 16M28 14L19 16M16 19V28"/></svg>Driver Monitor</strong>
+    {% include "controls.html" %}
+  </header>
+  {% endif %}
+  <main id="content" tabindex="-1">
+  {% if page == 'admin' %}
+    {% if report is defined %}{% include "admin.html" %}{% endif %}
+    <section data-admin-page="accounts" {% if report is defined %}hidden{% endif %}>
+    <h1>Account management</h1>
+    <p>Assign access to this computer’s monitoring dashboard and drive history.</p>
+    <div class="admin-columns">
+      <section class="portal-box">
+        <h2 id="accountCount" aria-live="polite">Accounts ({{ accounts|length }})</h2>
+        {% if report is defined %}
+        <div class="filter-row">
+          <label class="form-field">Search accounts<input type="search" id="accountSearch" placeholder="Name, email or driver ID"></label>
+          <label class="form-field">Role<select id="roleFilter"><option value="">All roles</option>
+            {% for role in roles %}<option value="{{ role }}">{{ role|capitalize }}</option>{% endfor %}
+          </select></label>
+          <label class="form-field">Status<select id="statusFilter"><option value="">All statuses</option><option value="1">Enabled</option><option value="0">Disabled</option></select></label>
+        </div>
+        <p id="accountEmpty" hidden>No matching accounts. <button class="text-link" id="clearFilters">Clear filters</button></p>
+        {% endif %}
+        {% for row in accounts %}
+          <div class="account-row" data-user-role="{{ row.role }}" data-enabled="{{ row.enabled }}"
+               data-search="{{ row.username }} {{ row.email }} {{ row.driver or '' }}">
+            <div><strong dir="auto">{{ row.username }}</strong>
+            <p>{{ row.email }}</p>
+            <p>{{ row.role|capitalize }}{% if row.driver %} · {{ row.driver }}{% endif %}{% if not row.enabled %} · Disabled{% endif %}</p></div>
+            {% if row.id == g.account.id %}<span>You</span>{% else %}
+            <div class="role-actions">
+            {% if row.driver and report is defined %}<button type="button" class="text-link" data-profile="{{ row.driver }}">Profile</button>{% endif %}
+            <button type="button" class="button button-quiet" data-edit-role="{{ row.id }}"
+                    data-email="{{ row.email }}" data-role="{{ row.role }}" data-driver="{{ row.driver or '' }}"
+                    aria-label="Edit role for {{ row.email }}" aria-haspopup="dialog">Edit role</button>
+            <button class="button button-quiet" data-action="/api/accounts/{{ row.id }}/toggle" aria-label="{{ 'Disable' if row.enabled else 'Enable' }} {{ row.email }}">{{ 'Disable' if row.enabled else 'Enable' }}</button>
+            </div>
+            {% endif %}
+          </div>
+        {% endfor %}
+        <dialog id="roleDialog" aria-labelledby="roleTitle">
+          <form method="dialog">
+            <h2 id="roleTitle">Edit role</h2>
+            <p id="roleEmail"></p>
+            <label class="form-field">Account role
+              <select name="role">
+                {% for role in roles %}<option value="{{ role }}">{{ role|capitalize }}</option>{% endfor %}
+              </select>
+            </label>
+            <p id="roleHint" aria-live="polite"></p>
+            <p class="form-error" role="alert" hidden></p>
+            <div class="role-actions">
+              <button type="button" class="button button-quiet">Cancel</button>
+              <button type="submit" class="button button-primary">Save role</button>
+            </div>
+          </form>
+        </dialog>
+      </section>
+  {% endif %}
+  {% if page != 'user' %}
+    <section class="portal-box credentials">
+      {% if page == 'login' %}
+      <svg class="road" viewBox="0 0 440 118" aria-hidden="true">
+        <defs><linearGradient id="dusk" x2="0" y2="1"><stop stop-color="#292461"/><stop offset="1" stop-color="#ac8aff"/></linearGradient></defs>
+        <rect width="440" height="118" fill="url(#dusk)"/>
+        <circle cx="295" cy="58" r="32" fill="#ffd396"/>
+        <path fill="#51469a" d="M0 67L72 45 113 63 176 38 250 73 325 53 365 62 440 31V118H0Z"/>
+        <path fill="#242254" d="M0 54L89 74 124 67 232 80 318 71 380 50 440 65V118H0Z"/>
+        <path fill="#12132d" d="M0 84L440 77V118H0Z"/>
+        <path fill="#776bea" d="M243 78Q171 85 126 118H328Q218 90 243 78Z"/>
+        <path fill="#302b66" d="M242 78Q179 87 143 118H309Q215 90 242 78Z"/>
+        <path stroke="#fff3cc" stroke-width="3" stroke-dasharray="12 6 6 4 3 3" fill="none" d="M220 120Q207 92 240 79"/>
+        <path stroke="#ffd396" stroke-width="2" d="M55 17v4m-2-2h4m90 6h2m207-8h2m-101 4h2M98 36h2m300-9h2"/>
+      </svg>
+      <h1>{{ 'Create your admin account' if setup else 'Create account' if signup else 'Sign in' }}</h1>
+      <p>{{ 'Set up the first account on this computer.' if setup else 'Use your name for your profile and your email to sign in.' if signup else 'Enter your email and password to continue.' }}</p>
+      {% else %}<h2>Add account</h2>{% endif %}
+      {% set new = setup or signup or page == 'admin' %}
+      <form action="{{ '/api/accounts' if page == 'admin' else '/api/setup' if setup else '/api/register' if signup else '/api/login' }}" method="post">
+        {% if new %}
+        <label class="form-field">{{ 'Full name' if page == 'admin' else 'Your name' }}
+          <input type="text" name="username" dir="auto" autocomplete="name" maxlength="80"
+                 placeholder="Full name" required>
+        </label>
+        {% endif %}
+        <label class="form-field">Email address
+          <input type="email" name="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required placeholder="name@example.com">
+        </label>
+        <label class="form-field" for="password">Password</label>
+        <div class="form-field password-wrap">
+          <input id="password" name="password" type="password" required minlength="{{ 12 if new else 1 }}" maxlength="128" autocomplete="{{ 'new-password' if new else 'current-password' }}" placeholder="{{ 'Create a password' if new else 'Enter your password' }}" aria-describedby="passwordHint">
+          <button id="reveal" type="button" aria-controls="password" aria-label="Show password" aria-pressed="false" title="Show password">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <g class="eye-open"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.7"/></g>
+              <g class="eye-closed"><path d="M3 9s3 5 9 5 9-5 9-5M5 12l-2 3m5-1.5-1 3.5m5-3v4m4-4.5 1 3.5m2-5 2 3"/></g>
+            </svg>
+          </button>
+        </div>
+        <small id="passwordHint">{{ 'Use 12 to 128 characters.' if new else '' }}</small>
+        {% if page == 'admin' %}
+        <label class="form-field">Role
+          <select name="role"><option value="user">User</option><option value="employee">Employee</option><option value="admin">Admin</option></select>
+        </label>
+        <label class="form-field" id="driverField">Driver ID
+          <input name="driver" required maxlength="40" placeholder="Exact ID from session history">
+          <small>This user can see every drive with this ID.</small>
+        </label>
+        {% endif %}
+        <p class="form-error" role="alert" hidden></p>
+        <button class="button button-primary button-large">{{ 'Create account' if signup or page == 'admin' else 'Create admin account' if setup else 'Sign in' }}</button>
+      </form>
+      {% if page == 'login' and not setup %}
+      <p class="auth-switch">
+        {% if signup %}Already have an account? <a href="/login">Sign in</a>
+        {% else %}New here? <a href="/register">Create account</a>{% endif %}
+      </p>
+      {% endif %}
+    </section>
+  {% if page == 'admin' %}</div></section>{% endif %}
+  {% else %}
+    <script src="/assets/personal.js" defer></script>
+    <h2 class="driver-heading" data-driver-page="overview">Driving overview</h2>
+    <p data-driver-page="overview">{{ g.account.username }} · {{ drives.total }} saved {{ 'drive' if drives.total == 1 else 'drives' }}</p>
+    <section class="portal-box" data-driver-page="monitoring">
+      <div class="personal-controls">
+        <div>
+          <h2 id="driveState" aria-live="polite">Camera monitoring</h2>
+          <p id="driveMessage">Check your camera and look forward for calibration. Video saves locally without audio once calibration finishes.</p>
+        </div>
+        <label class="form-field" id="personalCameraField" {% if monitoring %}hidden{% endif %}>Camera number
+          <input id="personalCamera" type="number" min="0" step="1" required value="{{ default_camera }}">
+        </label>
+        <button id="driveToggle" class="button button-primary" data-running="{{ 'yes' if monitoring else 'no' }}">{{ 'Stop monitoring' if monitoring else 'Start monitoring' }}</button>
+      </div>
+      <p class="form-error" id="driveError" role="alert" hidden></p>
+      <div class="personal-preview" hidden>
+        <div class="driver-stage">
+          <span id="previewHint" role="status">Opening camera…</span>
+          <img alt="Live camera preview" id="driveFeed" hidden>
+        </div>
+        <div class="driver-readings">
+          <div class="insight-heading">
+            <h3>Live view <small id="driverFps" title="Frames processed per second"></small></h3>
+            <strong id="recordingStatus" hidden>Recording video</strong>
+          </div>
+          <div id="readiness" hidden>
+            <dl class="guide-grid">
+              {% for key, label in [('face','Face and eyes'), ('lighting','Lighting'), ('position','Position')] %}
+              <div><dt>{{ label }}</dt><dd data-check="{{ key }}">Checking…</dd></div>
+              {% endfor %}
+            </dl>
+            <div class="insight-heading"><label for="setupProgress">Personal calibration</label><strong id="setupTime"></strong></div>
+            <progress id="setupProgress" max="1" value="0"></progress>
+          </div>
+          <dl id="liveDrive" class="guide-grid" hidden>
+            <div><dt>Live safety score</dt><dd id="liveScore"></dd><small id="scoreNote"></small></div>
+            <div><dt>Drive time</dt><dd id="liveTime"></dd></div>
+            <div><dt>Normal samples</dt><dd id="liveNormal"></dd></div>
+          </dl>
+          <div class="driver-actions">
+            <button class="button button-quiet" id="recalibrate">Recalibrate</button>
+            <button class="button button-quiet" id="toggleAudio">Toggle sound</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    {% include "insights.html" %}
+  {% endif %}
+  </main>
+  {% if page != 'login' %}</div></div>{% endif %}
+</body>
+</html>

@@ -1,4 +1,5 @@
 (() => {
+  const canControl = document.body.dataset.role === "admin";
   const defaults = JSON.parse(document.body.dataset.defaults || "{}");
   const byId = (id) => document.getElementById(id);
   const ui = {
@@ -74,27 +75,38 @@
   let running = false;
   let pendingStart = false;
   let streamSession = "";
-  let polling = false;
+  let selectedDrive = "";
+  let previousLive = [];
+  let selectedTestMode = false;
+  let pollTimer;
+  let pollVersion = 0;
+  const choices = byId("liveChoices");
   let refreshedFinishedSession = "";
   let watchedSession = ""; // session that was running while this page was open
-  let firstStatus = true;
   let trueLabel = "Normal";
   let detailSession = "";
 
   // ---------- pages ----------
-  const PAGES = { start: "New session", live: "Live view", sessions: "Sessions", stats: "Statistics" };
+  const PAGES = { overview: "Overview", grid: "Camera grid", compare: "Compare", live: "Live monitoring", sessions: "Sessions", stats: "Statistics" };
 
   function currentRoute() {
     const route = (location.hash.match(/^#\/(\w+)/) || [])[1];
-    return PAGES[route] ? route : "start";
+    return PAGES[route] ? route : "overview";
   }
 
   let shownRoute = "";
 
   function showRoute() {
     const route = currentRoute();
+    if (location.hash === "#/start") history.replaceState(null, "", "#/overview");
+    if (route !== "sessions") byId("staffEvidence").querySelector("video")?.pause();
     if (route !== shownRoute) window.scrollTo({ top: 0 });
     shownRoute = route;
+    if (route !== "live" && streamSession) {
+      ui.video.removeAttribute("src");
+      ui.video.hidden = true;
+      streamSession = "";
+    }
     document.querySelectorAll("[data-page]").forEach((page) => {
       page.hidden = page.dataset.page !== route;
     });
@@ -103,7 +115,8 @@
       else link.removeAttribute("aria-current");
     });
     ui.pageTitle.textContent = PAGES[route];
-    ui.topStart.hidden = running || route === "start";
+    ui.topStart.hidden = true;
+    ui.topStop.hidden = !running || route !== "live";
     document.title = `${PAGES[route]} | Driver Monitor`;
     document.dispatchEvent(new CustomEvent("page-shown", { detail: { route } }));
   }
@@ -147,6 +160,7 @@
       ...options,
       headers: { ...(options.headers || {}) },
     });
+    if (response.status === 401) location.replace("/login");
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
       throw new Error(payload.error || `Request failed (${response.status}).`);
@@ -156,28 +170,28 @@
 
   function setControls(active) {
     running = active;
-    ui.start.disabled = active;
-    ui.stop.disabled = !active;
-    ui.recalibrate.disabled = !active;
-    ui.mute.disabled = !active;
+    ui.start.disabled = !canControl || pendingStart;
+    ui.stop.disabled = !canControl || !active;
+    ui.recalibrate.disabled = !canControl || !active;
+    ui.mute.disabled = !canControl || !active;
     ui.form.querySelectorAll("input, select, button").forEach((element) => {
-      element.disabled = active;
+      element.disabled = !canControl || pendingStart;
     });
-    if (!active) ui.voiceAlerts.disabled = !ui.audio.checked;
+    if (!pendingStart) ui.voiceAlerts.disabled = !ui.audio.checked;
     byId("emptyTitle").textContent = active ? "Opening the camera..." : "No drive in progress";
     byId("emptyText").textContent = active
       ? "Loading the detection models. This can take a few seconds."
-      : "Set up a session to turn the camera on.";
-    byId("emptyAction").hidden = active;
-    ui.topStart.hidden = active || currentRoute() === "start";
-    ui.topStop.hidden = !active;
+      : "Driver sessions appear here when monitoring starts.";
+    byId("emptyAction").hidden = true;
+    ui.topStart.hidden = true;
+    ui.topStop.hidden = !active || currentRoute() !== "live";
     ui.navLiveDot.hidden = !active;
     ui.sessionChip.hidden = !active;
     updateLabelButtons();
   }
 
   function updateLabelButtons() {
-    ui.trueLabelField.hidden = !ui.testMode.checked;
+    ui.trueLabelField.hidden = !canControl || !selectedTestMode;
     ui.trueLabelButtons.querySelectorAll("button").forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.label === trueLabel));
       button.disabled = !running;
@@ -187,7 +201,7 @@
   function setTrueLabel(label) {
     trueLabel = label;
     updateLabelButtons();
-    if (running && ui.testMode.checked) postCommand("true_label", label);
+    if (running && selectedTestMode) postCommand("true_label", label);
   }
 
   function updateMetrics(metrics = {}) {
@@ -282,7 +296,7 @@
     const status = metrics.driver_status || "typed";
     ui.driverCard.hidden = false;
     ui.driverCard.dataset.status = status;
-    ui.driverName.textContent = status === "checking" ? "Checking..." : metrics.driver;
+    ui.driverName.textContent = status === "checking" ? "Checking..." : displayDriverName(metrics.driver);
     ui.driverNote.textContent = (DRIVER_NOTES[status] || DRIVER_NOTES.typed)(metrics.driver_score || 0);
     if (status === "registered" && lastDriverStatus !== "registered") loadFaces();
     lastDriverStatus = status;
@@ -305,12 +319,12 @@
     }
     for (const entry of drivers) {
       const item = document.createElement("li");
-      item.textContent = entry.driver;
+      item.textContent = displayDriverName(entry.driver);
       const remove = document.createElement("button");
       remove.type = "button";
       remove.textContent = "×";
-      remove.setAttribute("aria-label", `Remove the saved face for ${entry.driver}`);
-      remove.title = `Remove the saved face for ${entry.driver}`;
+      remove.setAttribute("aria-label", `Remove the saved face for ${displayDriverName(entry.driver)}`);
+      remove.title = `Remove the saved face for ${displayDriverName(entry.driver)}`;
       remove.addEventListener("click", () => deleteFace(entry.driver));
       item.appendChild(remove);
       ui.faceChips.appendChild(item);
@@ -342,7 +356,87 @@
     }
   }
 
+  function sessionUrl(path) {
+    return selectedDrive ? path + "?session=" + encodeURIComponent(selectedDrive) : path;
+  }
+
+  function selectDrive(id) {
+    selectedDrive = id;
+    watchedSession = "";
+    streamSession = "";
+    ui.video.removeAttribute("src");
+    ui.video.hidden = true;
+    ui.empty.hidden = false;
+    ui.stage.dataset.live = "false";
+    selectedTestMode = false;
+    trueLabel = "Normal";
+    setControls(false);
+    updateMetrics({});
+    ui.liveMessage.textContent = "Connecting to " + id + "...";
+    ui.session.textContent = "Session " + id;
+    setStatus("Connecting", "calibrating");
+  }
+
+  function renderChoices(drives) {
+    byId("livePicker").hidden = drives.length === 0;
+    byId("liveCount").textContent = "Live sessions (" + drives.length + ")";
+    const ids = new Set(drives.map(d => d.session_id));
+    for (const button of Array.from(choices.children)) {
+      if (!ids.has(button.dataset.session)) button.remove();
+    }
+    for (const drive of drives) {
+      const id = drive.session_id;
+      let button = Array.from(choices.children).find(item => item.dataset.session === id);
+      if (!button) {
+        button = document.createElement("button");
+        button.type = "button";
+        button.dataset.session = id;
+        button.append(document.createElement("strong"), document.createElement("span"));
+        button.onclick = () => {
+          if (pendingStart || selectedDrive === id) return;
+          selectDrive(id);
+          renderSelection();
+          poll();
+        };
+        choices.append(button);
+      }
+      const source = drive.camera == null ? "Video" : "Camera " + drive.camera;
+      button.firstElementChild.textContent = id + " · " + displayDriverName(drive.driver);
+      button.lastElementChild.textContent = source + " · " + drive.behavior;
+      button.dataset.risk = String(!["Normal", "Calibrating", "Starting", "Ready"].includes(drive.behavior));
+    }
+    renderSelection();
+  }
+
+  function renderSelection() {
+    for (const button of choices.children) {
+      button.setAttribute("aria-pressed", String(button.dataset.session === selectedDrive));
+    }
+  }
+
   function updateStatus(data) {
+    const drives = data.live_sessions || [];
+    staff.update(data);
+    if (previousLive.some(id => id !== selectedDrive && !drives.some(d => d.session_id === id))) {
+      loadHistory();
+    }
+    previousLive = drives.map(d => d.session_id);
+    if (data.running) selectedDrive = data.session_id;
+    if (!data.running && drives.length) {
+      if (data.saved) loadHistory();
+      selectDrive(drives[0].session_id);
+      renderChoices(drives);
+      if (data.error) {
+        setError(data.error);
+        goTo("start");
+      }
+      poll();
+      return;
+    }
+    if (!data.running) selectedDrive = "";
+    renderChoices(drives);
+    selectedTestMode = Boolean(data.running && data.test_mode);
+    updateLabelButtons();
     if (!pendingStart && data.running !== running) {
       setControls(data.running);
     }
@@ -350,12 +444,10 @@
     if (data.running && data.session_id) {
       ui.session.textContent = `Session ${data.session_id}`;
       watchedSession = data.session_id;
-      if (firstStatus && currentRoute() === "start") goTo("live");
     }
-    firstStatus = false;
     ui.liveMessage.textContent = data.message || "Ready when you are.";
 
-    if (data.has_frame && data.session_id && streamSession !== data.session_id) {
+    if (currentRoute() === "live" && data.has_frame && data.session_id && streamSession !== data.session_id) {
       streamSession = data.session_id;
       ui.video.src = `/video-feed?session=${encodeURIComponent(streamSession)}`;
       ui.video.hidden = false;
@@ -372,7 +464,7 @@
         refreshedFinishedSession = data.session_id;
         loadHistory();
         // Only jump to the results for a drive that was watched on this page, not on a reload.
-        if (data.session_id === watchedSession) {
+        if (data.session_id === watchedSession && currentRoute() === "live") {
           watchedSession = "";
           document.dispatchEvent(new CustomEvent("session-saved", { detail: { sessionId: data.session_id } }));
         }
@@ -391,7 +483,7 @@
       const behavior = data.metrics && data.metrics.behavior;
       setStatus(behavior === "Calibrating" ? "Calibrating" : "Monitoring",
         behavior === "Calibrating" ? "calibrating" : "live");
-      setError("");
+      if (currentRoute() === "live") setError("");
     } else {
       setStatus(data.finished ? (data.saved ? "Saved" : "Not saved") : "Ready", "ready");
       if (data.finished) {
@@ -427,11 +519,25 @@
   }
 
   function applyHistoryFilter() {
-    const query = ui.historySearch.value.trim().toLowerCase();
-    ui.historyRows.querySelectorAll("tr[data-search]").forEach((row) => {
-      row.hidden = Boolean(query) && !row.dataset.search.includes(query);
-    });
-    updateSelectAll();
+    historyOffset = 0;
+    byId("staffEvidence").replaceChildren();
+    ui.historyDetail.hidden = true;
+    selectedSessions.clear();
+    renderPage();
+  }
+
+  function renderPage() {
+    const rows = staff.filtered();
+    historyTotal = rows.length;
+    if (historyOffset >= historyTotal) historyOffset = 0;
+    const last = Math.min(historyOffset + historyLimit, historyTotal);
+    ui.historyCount.textContent = historyTotal
+      ? `Showing ${historyOffset + 1}–${last} of ${historyTotal}` : "0 sessions";
+    ui.pageLabel.textContent = historyTotal
+      ? `Page ${Math.floor(historyOffset / historyLimit) + 1} of ${Math.ceil(historyTotal / historyLimit)}` : "Page 1";
+    ui.previousPage.disabled = !historyOffset;
+    ui.nextPage.disabled = last >= historyTotal;
+    renderHistory(rows.slice(historyOffset, last));
   }
 
   function updateDeleteButton() {
@@ -449,8 +555,8 @@
       const row = document.createElement("tr");
       const cell = document.createElement("td");
       cell.className = "table-empty";
-      cell.colSpan = 9;
-      cell.textContent = historyTotal ? "No sessions on this page." : "No saved sessions yet.";
+      cell.colSpan = 11;
+      cell.textContent = "No sessions match these filters.";
       row.appendChild(cell);
       ui.historyRows.appendChild(row);
       updateDeleteButton();
@@ -461,6 +567,8 @@
       const sessionId = session.Session_ID || "";
       const row = document.createElement("tr");
       row.dataset.session = sessionId;
+      row.dataset.risk = session.safety?.band || "Unscored";
+      row.dataset.reviewed = String(Boolean(session.reviewed));
       row.dataset.search = `${sessionId} ${session.Driver_ID || ""}`.toLowerCase();
       if (selectedSessions.has(sessionId)) row.classList.add("selected-row");
 
@@ -496,11 +604,15 @@
         tag.title = "Test-mode drive: used only for the accuracy statistics";
         idCell.appendChild(tag);
       }
-      appendCell(row, session.Driver_ID);
+      appendCell(row, staff.driver(session));
       appendCell(row, formatDate(session.Start_Time));
       appendCell(row, formatDuration(session.Duration_s));
       appendCell(row, session.Events || "0");
       appendCell(row, session.Risky_Events || "0", "risk-count");
+      const safetyCell = appendCell(row, "");
+      safetyCell.replaceChildren(scoreNumber(session.safety?.score, "safety",
+        session.safety ? session.safety.score + " / 100 · " + session.safety.band + " risk" : "Unscored"));
+      appendCell(row, (session.reviewed ? "Reviewed" : "Pending") + (session.safety?.band === "High" ? " · Flagged" : ""));
       appendCell(row, session.Calibrated === "1" ? "Calibrated" : "Fallback",
         session.Calibrated === "1" ? "calibration-ok" : "calibration-failed");
 
@@ -508,14 +620,14 @@
       const detailButton = document.createElement("button");
       detailButton.type = "button";
       detailButton.className = "table-detail-button";
-      detailButton.textContent = "View";
+      detailButton.textContent = session.video ? "Play video" : "View";
       detailButton.setAttribute("aria-label", `View session ${sessionId}`);
       detailButton.addEventListener("click", () => showSessionDetails(sessionId));
       detailCell.appendChild(detailButton);
-      row.appendChild(detailCell);
+      idCell.after(detailCell);
       ui.historyRows.appendChild(row);
     }
-    applyHistoryFilter();
+    updateSelectAll();
     updateDeleteButton();
   }
 
@@ -534,32 +646,18 @@
     historyLoading = true;
     ui.historyError.hidden = true;
     try {
-      const data = await request(`/api/history?offset=${historyOffset}&limit=${historyLimit}`);
-      historyTotal = data.total;
-      if (historyOffset >= historyTotal && historyTotal > 0) {
-        historyOffset = Math.floor((historyTotal - 1) / historyLimit) * historyLimit;
-        historyLoading = false;
-        return loadHistory();
-      }
-      if (historyTotal === 0) historyOffset = 0;
-      const first = historyTotal ? historyOffset + 1 : 0;
-      const last = Math.min(historyOffset + historyLimit, historyTotal);
-      ui.historyCount.textContent = historyTotal
-        ? `Showing ${first}–${last} of ${historyTotal}`
-        : "0 sessions";
-      ui.pageLabel.textContent = historyTotal
-        ? `Page ${Math.floor(historyOffset / historyLimit) + 1} of ${Math.ceil(historyTotal / historyLimit)}`
-        : "Page 1";
-      ui.previousPage.disabled = historyOffset === 0;
-      ui.nextPage.disabled = historyOffset + historyLimit >= historyTotal;
-      renderHistory(data.items);
+      await staff.load();
+      renderPage();
+      byId("catalogError").hidden = true;
     } catch (error) {
+      byId("catalogError").hidden = false;
+      byId("catalogError").textContent = error.message;
       ui.historyCount.textContent = "History unavailable";
       ui.historyRows.replaceChildren();
       const row = document.createElement("tr");
       const cell = document.createElement("td");
       cell.className = "table-empty";
-      cell.colSpan = 9;
+      cell.colSpan = 11;
       cell.textContent = error.message;
       row.appendChild(cell);
       ui.historyRows.appendChild(row);
@@ -581,12 +679,15 @@
   async function showSessionDetails(sessionId) {
     ui.historyError.hidden = true;
     try {
-      const result = await request(`/api/history/${encodeURIComponent(sessionId)}`);
+      detailSession = sessionId;
+      const result = await request(`/api/history/${encodeURIComponent(sessionId)}?evidence=1`);
+      if (detailSession !== sessionId) return;
+      staff.evidence(result);
       const session = result.session;
       detailSession = session.Session_ID;
       ui.detailTitle.textContent = `Session ${session.Session_ID}`;
       ui.detailSummary.replaceChildren();
-      summaryItem("Driver", session.Driver_ID);
+      summaryItem("Driver", displayDriverName(session.Driver_ID));
       summaryItem("Started", formatDate(session.Start_Time));
       summaryItem("Duration", formatDuration(session.Duration_s));
       summaryItem("Source", session.Source);
@@ -614,7 +715,7 @@
         }
       }
       ui.historyDetail.hidden = false;
-      ui.historyDetail.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      ui.historyDetail.scrollIntoView({ block: "start" });
     } catch (error) {
       ui.historyError.textContent = error.message;
       ui.historyError.hidden = false;
@@ -626,7 +727,7 @@
     if (!ids.length || running) return;
     const names = ids.slice(0, 5).join(", ");
     const suffix = ids.length > 5 ? ` and ${ids.length - 5} more` : "";
-    if (!window.confirm(`Permanently delete ${ids.length} session(s) (${names}${suffix}) and their event/sample records?`)) {
+    if (!window.confirm(`Permanently delete ${ids.length} session(s) (${names}${suffix}) and their saved videos, events and samples?`)) {
       return;
     }
     ui.historyError.hidden = true;
@@ -639,6 +740,7 @@
       });
       for (const id of result.deleted_sessions) selectedSessions.delete(id);
       document.dispatchEvent(new Event("sessions-deleted"));
+      byId("staffEvidence").replaceChildren();
       ui.historyDetail.hidden = true;
       await loadHistory();
     } catch (error) {
@@ -649,27 +751,28 @@
   }
 
   async function poll() {
-    if (polling) return;
-    polling = true;
+    clearTimeout(pollTimer);
+    const version = ++pollVersion;
     try {
-      const data = await request("/api/status");
-      if (!pendingStart || data.running) updateStatus(data);
+      const data = await request(sessionUrl("/api/status"));
+      if (version === pollVersion && !pendingStart) updateStatus(data);
     } catch (error) {
+      if (version !== pollVersion) return;
       setStatus("Offline", "error");
       ui.liveMessage.textContent = error.message;
     } finally {
-      polling = false;
-      window.setTimeout(poll, 500);
+      if (version === pollVersion) pollTimer = window.setTimeout(poll, 500);
     }
   }
 
   async function startSession(event) {
     event.preventDefault();
+    if (!canControl) return;
     setError("");
     if (!ui.form.reportValidity()) return;
 
     pendingStart = true;
-    setControls(true);
+    setControls(false);
     ui.stop.disabled = true;
     ui.liveMessage.textContent = "Preparing session...";
     let uploadId = "";
@@ -696,25 +799,27 @@
         register_face: ui.registerFace.checked,
         video_upload: uploadId,
       };
-      streamSession = "";
-      ui.video.hidden = true;
-      ui.empty.hidden = false;
       setStatus("Starting", "calibrating");
       ui.behavior.textContent = "Starting";
       ui.detail.textContent = "Loading models and opening camera";
       trueLabel = "Normal";
-      goTo("live");
-      await request("/api/start", {
+      const started = await request("/api/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(settings),
       });
       pendingStart = false;
-      setControls(true);
+      selectDrive(started.session_id);
+      if (file) {
+        ui.file.value = "";
+        ui.file.dispatchEvent(new Event("change"));
+      }
+      goTo("live");
       poll();
     } catch (error) {
       pendingStart = false;
       setControls(false);
+      poll();
       setStatus("Ready", "error");
       goTo("start");
       setError(error.message);
@@ -724,7 +829,8 @@
 
   async function postCommand(action, label) {
     try {
-      await request("/api/command", {
+      if (!canControl || !running || !selectedDrive) return;
+      await request(sessionUrl("/api/command"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, label }),
@@ -735,10 +841,13 @@
   }
 
   async function stopSession() {
+    if (!canControl || !running || !selectedDrive) return;
+    const target = selectedDrive;
     try {
       ui.stop.disabled = true;
       ui.topStop.disabled = true;
-      await request("/api/stop", { method: "POST" });
+      await request(sessionUrl("/api/stop"), { method: "POST" });
+      if (target !== selectedDrive) return;
       ui.liveMessage.textContent = "Stopping and saving the session...";
     } catch (error) {
       ui.stop.disabled = !running;
@@ -782,24 +891,38 @@
   ui.testMode.addEventListener("change", updateLabelButtons);
   ui.recognizeFace.addEventListener("change", updateFaceHint);
   // Spoken warnings are a kind of sound alert, so they follow that switch.
-  const syncVoice = () => { ui.voiceAlerts.disabled = running || !ui.audio.checked; };
+  const syncVoice = () => { ui.voiceAlerts.disabled = pendingStart || !ui.audio.checked; };
   ui.audio.addEventListener("change", syncVoice);
   ui.registerFace.addEventListener("change", updateFaceHint);
 
   document.addEventListener("keydown", (event) => {
-    if (event.target.matches("input, select, textarea")) return;
+    if (!canControl || currentRoute() !== "live" || event.target.matches("input, select, textarea")) return;
     if (event.key === "Escape" || event.key.toLowerCase() === "q") {
       if (running) stopSession();
     } else if (event.key.toLowerCase() === "c" && running) {
       postCommand("recalibrate");
     } else if (event.key.toLowerCase() === "m" && running) {
       postCommand("toggle_audio");
-    } else if (/^[0-5]$/.test(event.key) && running && ui.testMode.checked) {
+    } else if (/^[0-5]$/.test(event.key) && running && selectedTestMode) {
       setTrueLabel(["Normal", "Drowsy", "Distracted", "Using Phone", "Eating", "Drinking"][Number(event.key)]);
     }
   });
 
-  if (!location.hash) history.replaceState(null, "", "#/start");
+  const staff = createEmployee({
+    request, formatDuration, openLive(id) {
+      if (pendingStart) return;
+      if (id) selectDrive(id);
+      goTo("live");
+      poll();
+    },
+    openSaved(id) {
+      goTo("sessions");
+      showSessionDetails(id);
+    },
+    filterChanged: applyHistoryFilter,
+    refresh: loadHistory
+  });
+  if (!location.hash) history.replaceState(null, "", "#/overview");
   showRoute();
   updateLabelButtons();
   updateFaceHint();
@@ -808,11 +931,11 @@
   ui.deleteSelected.addEventListener("click", deleteSelectedSessions);
   ui.previousPage.addEventListener("click", () => {
     historyOffset = Math.max(0, historyOffset - historyLimit);
-    loadHistory();
+    renderPage();
   });
   ui.nextPage.addEventListener("click", () => {
     historyOffset += historyLimit;
-    loadHistory();
+    renderPage();
   });
   ui.selectAllSessions.addEventListener("change", () => {
     ui.selectAllSessions.indeterminate = false;
@@ -842,6 +965,7 @@
   });
   ui.historySearch.addEventListener("input", applyHistoryFilter);
   ui.closeDetails.addEventListener("click", () => {
+    byId("staffEvidence").replaceChildren();
     ui.historyDetail.hidden = true;
   });
   poll();

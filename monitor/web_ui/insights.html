@@ -1,0 +1,154 @@
+{% set safety = stats.safety %}
+<section class="portal-box overview" data-driver-page="overview" aria-labelledby="overviewTitle">
+  <header class="insight-heading">
+    <h2 id="overviewTitle">Personal statistics</h2>
+    {% if stats.best %}
+    <a class="best-drive" href="?page={{ stats.best.page }}#drive-{{ stats.best.sid }}">Personal best · <span data-safety-score="{{ stats.best.score }}">{{ '%g'|format(stats.best.score) }}/100</span> · {{ stats.best.sid }} ↗</a>
+    {% endif %}
+    <small>All time · Test drives excluded</small>
+  </header>
+  <div class="overview-layout">
+    <div class="score-block">
+      <div class="score-body">
+        <div class="score-ring" data-band="{{ safety.band if safety else 'None' }}">
+          <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle cx="60" cy="60" r="52" fill="none" stroke="var(--line)" stroke-width="10"/>
+            {% if safety %}
+            <circle cx="60" cy="60" r="52" fill="none" stroke="currentColor" stroke-width="10"
+                    pathLength="100" stroke-dasharray="{{ safety.score }} 100"
+                    transform="rotate(-90 60 60)" stroke-linecap="{{ 'round' if safety.score else 'butt' }}"/>
+            {% endif %}
+          </svg>
+          <div><strong data-safety-score="{{ safety.score if safety else '' }}">{{ '%g'|format(safety.score) if safety else '—' }}</strong><small>out of 100</small></div>
+        </div>
+        <div class="score-copy">
+          <h3>Safety score</h3>
+          {% if safety %}
+          <span class="band-badge" data-band="{{ safety.band }}">{{ safety.band }} risk</span>
+          <p>Based on {{ stats.scored }} scored {{ 'drive' if stats.scored == 1 else 'drives' }}.</p>
+          {% else %}
+          <p>Complete a drive with at least 60 one-second samples to get a score.</p>
+          {% endif %}
+        </div>
+      </div>
+      <dl class="drive-totals">
+        {% for name, value in [('Drives', stats.drives), ('Driving time', stats.duration), ('Risky events', stats.risky)] %}
+        <div><dt>{{ name }}</dt><dd>{{ value }}</dd></div>
+        {% endfor %}
+      </dl>
+    </div>
+    <div class="breakdown">
+      <div class="insight-heading">
+        <h3>Time by behavior</h3>
+        {% if stats.breakdown %}
+        <div class="seg" role="group" aria-label="Behavior display">
+          <button type="button" aria-pressed="true" data-unit="share">%</button>
+          <button type="button" aria-pressed="false" data-unit="time">Time</button>
+        </div>
+        {% endif %}
+      </div>
+      {% for item in stats.breakdown %}
+      <div class="behavior-line" data-behavior="{{ item.name }}">
+        <span>{{ item.name }}</span>
+        <svg width="100%" height="10" aria-hidden="true">
+          <rect width="100%" height="10" rx="5" fill="var(--line)"/>
+          <rect width="{{ item.percent }}%" height="10" rx="5" fill="currentColor"/>
+        </svg>
+        <b data-time="{{ item.time }}" data-share="{{ '%g'|format(item.percent) }}%">{{ '%g'|format(item.percent) }}%</b>
+      </div>
+      {% else %}
+      <p>Once monitoring collects samples, you’ll see how much time you spent in each behavior.</p>
+      {% endfor %}
+    </div>
+  </div>
+  {% if stats.trend|length > 1 %}
+  <div class="trend">
+    <div class="insight-heading">
+      <h3>Recent safety scores</h3>
+      <small>Select a drive to review it</small>
+    </div>
+    <div class="trend-chart">
+      {% for point in stats.trend %}
+      <a href="?page={{ point.page }}#drive-{{ point.sid }}" title="{{ point.date }} · Review {{ point.sid }}">
+        <strong data-safety-score="{{ point.score }}">{{ '%g'|format(point.score) }}</strong>
+        <svg height="42" width="100%" aria-hidden="true">
+          <rect width="100%" height="42" rx="5" fill="var(--surface-sunk)"/>
+          <rect width="100%" height="{{ point.score }}%" y="{{ 100 - point.score }}%" rx="4" fill="currentColor"/>
+        </svg>
+        <span>{{ point.sid }}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  <details class="score-method">
+    <summary>How the safety score works</summary>
+    <p>The score is 100 minus the project’s risk score. Each one-second sample counts 3 risk points for drowsiness or phone use, 2 for distraction, 1 for eating or drinking and 0 for normal driving. The risk score is the percentage of possible points across eligible samples.</p>
+    <p>Only drives with at least 60 samples count toward the score. Shorter drives still contribute to the totals and behavior chart. Higher scores mean less risky behavior detected by the model. This is an experimental measure.</p>
+  </details>
+</section>
+
+<section class="portal-box drive-list" data-driver-page="sessions" aria-labelledby="historyTitle">
+  <h2 id="historyTitle">Drive history</h2>
+  {% for drive in drives['items'] %}
+  <details id="drive-{{ drive.Session_ID }}" class="drive-review">
+    <summary>
+      <span class="drive-name">{{ drive.Session_ID }} <span>{{ drive.Start_Time[:16] }}</span></span>
+      <span class="drive-meta">
+        {{ drive.length }}
+        {% if drive.Test_Mode == '1' %}<span class="test-tag">Test drive</span>
+        {% elif drive.safety %}<span class="band-badge" data-safety-score="{{ drive.safety.score }}" data-band="{{ drive.safety.band }}">{{ '%g'|format(drive.safety.score) }}/100</span>
+        {% else %}<small>Unscored</small>{% endif %}
+        <span class="review-action">{{ 'Report & video' if drive.has_video else 'Review' }}</span>
+      </span>
+    </summary>
+    {% if drive.report %}
+    {% set report = drive.report %}
+    <section class="session-report" aria-label="Drive report for {{ drive.Session_ID }}">
+      <div class="insight-heading">
+        <h3>Drive report</h3>
+        <small>{{ report.samples }} samples{% if report.normal is not none %} · {{ '%g'|format(report.normal) }}% normal{% endif %}</small>
+      </div>
+      {% if report.needed %}
+      <p>This drive needed {{ report.needed }} more one-second samples for a safety score.</p>
+      {% endif %}
+      {% if report.deductions %}
+      <h4>{{ 'Points lost by behavior' if drive.safety else 'Detected behaviors' }}</h4>
+      {% for item in report.deductions %}
+      <div class="deduction" data-behavior="{{ item.name }}">
+        <strong>{{ item.name }}</strong><span>{{ item.time }}</span>
+        {% if drive.safety %}<b>−{{ '%g'|format(item.points) }} pts</b>{% endif %}
+      </div>
+      {% endfor %}
+      {% if drive.safety %}<small>Starting from 100, each deduction reflects time and behavior weight. Values are rounded separately.</small>{% endif %}
+      <h4>For your next drive</h4>
+      {% for item in report.deductions[:2] %}
+      <p>{{ item.advice }}</p>
+      {% endfor %}
+      {% elif report.samples %}
+      <p>All samples were classified as normal. {% if drive.Risky_Events|int %}Review the brief events below that fell between samples.{% else %}Keep the same setup for your next session.{% endif %}</p>
+      {% else %}
+      <p>No behavior samples were recorded. Finish calibration and wait for live readings on your next drive.</p>
+      {% endif %}
+      {% set prev = report.previous %}
+      {% if prev %}
+      <div class="compare-line">
+        <strong>Compared with {{ prev.sid }}</strong>
+        <span>{{ prev.length }} → {{ drive.length }}</span>
+        <span>{% if prev.delta is none %}Both drives need scores to compare points{% elif prev.delta %}{{ '%+g'|format(prev.delta) }} safety points{% else %}Same safety score{% endif %}</span>
+        <span>{{ '%+d'|format(prev.events) if prev.events else 'No change in' }} risky events</span>
+      </div>
+      {% else %}<p>This is your first saved non-test drive. Your next report will compare the two.</p>{% endif %}
+    </section>
+    {% endif %}
+    <dl>
+      {% for title,key in [('Events','Events'), ('Risky events','Risky_Events'), ('Lighting','Lighting'), ('Camera position','Camera_Position')] %}
+      <div><dt>{{ title }}</dt><dd>{{ drive[key] or '—' }}</dd></div>
+      {% endfor %}
+    </dl>
+    {% include "evidence.html" %}
+  </details>
+  {% else %}<p>Your saved drives will appear here.</p>{% endfor %}
+  {% if number > 1 %}<a class="button button-quiet" href="?page={{ number - 1 }}">Newer drives</a>{% endif %}
+  {% if drives.total > number * 20 %}<a class="button button-quiet" href="?page={{ number + 1 }}">Older drives</a>{% endif %}
+</section>

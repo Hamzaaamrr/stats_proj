@@ -1,0 +1,38 @@
+    <div class="review-layout" data-duration="{{ drive.Duration_s }}" data-offset="{{ drive.offset if drive.offset is not none else '' }}">
+      {% if drive.has_video %}
+      {% set clip = url_for('staff_recording', session_id=drive.Session_ID, driver=drive.Driver_ID) if staff else url_for('recording', session_id=drive.Session_ID) %}
+      <div class="clip">
+        <video controls playsinline preload="none" src="{{ clip }}" aria-label="Recording of {{ drive.Session_ID }}"></video>
+        <div class="time-track" hidden>
+          <svg width="100%" height="26" aria-hidden="true"></svg>
+          <div><span>0:00</span><span class="sync-note"></span><span class="end-time"></span></div>
+        </div>
+        {% if not staff %}<a class="button button-quiet" href="{{ clip }}" download="{{ drive.Session_ID }}.webm">Download video</a>{% endif %}
+      </div>
+      {% endif %}
+      <div class="event-panel">
+        <div class="insight-heading">
+          <h3>Risky events ({{ drive.incidents|length }})</h3>
+          {% if drive.incidents %}
+          <label class="form-field"><span class="visually-hidden">Filter events by behavior</span>
+            <select><option value="">All behaviors</option>
+              {% for name in drive.incidents|map(attribute="name")|unique %}<option>{{ name }}</option>{% endfor %}
+            </select>
+          </label>
+          {% endif %}
+        </div>
+        {% if drive.incidents %}
+        <p class="event-guide">{{ 'Select an event to play it.' if drive.has_video else 'Times are relative to the start of monitoring.' }}</p>
+        <div class="event-list">
+          {% for event in drive.incidents %}
+          {% set tag = 'button' if drive.has_video else 'div' %}
+          <{{ tag }} class="event-row" data-behavior="{{ event.name }}" data-start="{{ event.start }}" data-length="{{ event.length }}" {% if drive.has_video %}type="button" disabled{% endif %}>
+            <time></time>
+            <span>{{ event.name }}<small>{{ '%g'|format(event.length) }}s{% if event.confidence is not none %} · {{ event.confidence }}% confidence{% endif %}</small></span>
+            {% if drive.has_video %}<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2L14 8L4 14Z" fill="currentColor"/></svg>{% endif %}
+          </{{ tag }}>
+          {% endfor %}
+        </div>
+        {% else %}<p>No risky events logged for this drive.</p>{% endif %}
+      </div>
+    </div>

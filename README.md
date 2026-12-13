@@ -30,6 +30,139 @@ Or open a terminal in the folder and run:
 python main.py --driver D01
 ```
 
+### Accounts and access
+
+On first launch, create the administrator account with your name, email address
+and a 12–128 character password. Registration and admin-created accounts require
+a display name (up to 80 characters). Names can be shared. Always sign in with
+your email and password. Older accounts keep their existing login and driver ID. Email addresses are checked for format locally.
+The dashboard does not send verification or password reset emails.
+
+After initial setup, choose **Create account** on the sign-in screen for a
+regular user account. Registration signs you in and assigns a new driver ID.
+Choose **Start monitoring** in My drives to use the configured webcam.
+Choose **Stop monitoring** to save your drive. Open **Drive history** and select
+**Play video** to watch or download the recording.
+
+On **My drives**, choose **Start monitoring** and look forward with eyes open.
+The camera checks face visibility, lighting and positioning. Calibration learns
+your eye opening and head position over five usable seconds by default. Progress
+pauses if a check fails. Stopping during initial setup discards the preview.
+After setup, video with detection overlays saves locally without microphone
+audio. **Recalibrate** repeats the checks during a drive while video continues.
+The Live view FPS indicator shows processing speed. Browser previews can
+refresh up to 30 times per second. A background encoder saves video at 15 FPS.
+If encoding falls behind, the recording may repeat frames to preserve timing.
+Windows plays a distinct tone pattern for each risky behavior with a shared
+four-second cooldown by default. Use **Mute sound** to silence the alerts.
+WebM files stay in the configured data folder under `recordings/` until an admin
+deletes the session. Monitor free disk space and keep this folder private.
+
+Drivers start and stop their own drives from My drives. Admins can start simulated
+sessions through Demo tools. Demo sessions do not record video.
+For access to past drives,
+ask an administrator to create your account with your existing ID instead.
+
+- **Admin** opens Overview. Choose **Accounts** to add or disable accounts. Open **Monitoring**
+  to supervise drivers, manage session records and run R. Use **Demo tools**
+  to start simulated sessions, upload videos and enroll faces.
+  Choose **Edit role** beside another account, select a role and click **Save role**.
+  The account must sign in again. Its driver ID stays reserved across role changes.
+  A staff account becoming a user for the first time receives a new driver ID.
+- **Employee** opens Overview, monitors active drivers, reviews recordings and
+  compares sessions. Driver controls stay with the driver. Demo tools, account
+  management, face enrollment and deletion are reserved for admins.
+- **User** opens My drives. Enter the exact case-sensitive driver ID when creating
+  this account. Every past and future session with that ID is visible to the user.
+  Assign a different driver ID to each person.
+
+The theme follows the device until you choose **Dark mode** or **Light mode**.
+The browser saves your choice. Stop monitoring before signing out. Signing out as a user stops your own camera session. Staff sign-out leaves monitoring running.
+Sign in again after eight hours, restarting the server or signing in elsewhere
+with the same account. Five failed attempts pause login for one minute.
+
+The local SQLite database in the configured data folder stores accounts and
+password hashes. Keep that folder private. Web permissions do not control
+direct file access, the desktop dashboard or command-line monitoring.
+
+### Admin dashboard
+
+Sign in as an administrator and open [Overview](http://127.0.0.1:8765/admin#overview).
+Select **Refresh** to include new sessions. Use **Time** or **Events** and select a
+behavior in the chart. Participant counts include distinct driver IDs linked to
+accounts or present in completed sessions. Names alone never link old records.
+
+- **Participants** lists all driver IDs. Select a name to open its profile and session history.
+- **Compare** shows two or more participants side by side.
+- **Accounts** filters by name, email, driver ID, role and account status.
+- **Exports** downloads sessions, events and samples individually or together in a ZIP.
+  Exports include test drives and driver IDs. Keep the files private.
+
+The average safety score gives each scored participant equal weight. Individual
+scores pool regular drives with at least 60 samples each. Test drives count in
+session history and exports only. The time chart counts one-second samples.
+Monitoring time uses logged drive duration, so the two totals can differ.
+
+### Personal statistics and video review
+
+Live scores are provisional until 60 one-second samples. **Stop monitoring**
+opens the saved report with a breakdown of deductions, feedback for up to two
+behaviors and a comparison with the previous non-test drive. Short drives
+still show sampled behavior and event counts. Compare point changes only when
+both drives qualify. **Personal best** opens your highest-scoring drive, using
+the most recent drive to break ties.
+
+**My drives** shows the signed-in driver's totals, time by behavior and up to
+six recent safety scores. Switch between percentages and sampled time. Select
+a score or expand a drive to review its events. Test drives appear in history
+but do not contribute to the overview.
+
+Python calculates the personal safety score directly from saved samples so
+the page works without starting R. It equals 100 minus the risk score in
+`R_Stats/Stat8_risk_score.R`. Each normal sample adds 0 risk points, drinking
+or eating adds 1, distraction adds 2 and phone use or drowsiness adds 3.
+Only drives with 60 or more samples qualify. The overall score pools eligible
+samples, giving longer drives proportionally more weight. This is an
+experimental summary of model detections.
+
+Open **Play video** and select a colored marker or an event to seek and play.
+The behavior filter limits both the list and the markers. For new recordings
+the adjacent `.offset` file stores the seconds between the first video frame
+and initial calibration completion. Older recordings estimate this from
+video length minus logged duration. A drive without video still lists event
+times relative to the start of monitoring.
+
+### Switch between simultaneous sessions
+
+The employee **Overview** shows active drivers, saved sessions and recent
+activity. The activity feed contains session starts, endings and risky behaviors
+lasting more than 20 seconds, with one entry per prolonged event. Click a driver to open that session. Staff see a dismissible banner
+when any regular live session reaches the high-risk band (safety at or below
+75 after 60 samples). A banner can return after the score recovers and enters
+the band again. **Live monitoring** shows sampled behavior percentages, total risky
+events, the current incident and up to 25 recent completed incidents. **Camera
+grid** is a placeholder and opens no feeds.
+
+Use **Sessions** to filter the full history by name or ID, date, risk band or review status. Session rows use green for low risk, yellow
+for medium risk and red for high risk. Reviewed rows use neutral shading. **Play
+video** opens the incident timeline. **Mark reviewed** and **Return to pending**
+update shared status in SQLite without changing CSV data. High-risk flags
+are independent of review completion. Use **Compare** for two sessions from
+the same driver. Tests and short sessions show no official score.
+
+Employees and admins can open **Live monitoring** and select a session by its ID,
+driver and source. The preview, readings, mute, recalibration and stop controls
+follow the selected drive. Other drives keep running. Each browser tab has its
+own selection. When the selected drive ends, the next live drive opens.
+
+Use **Start another session** to choose a different camera number or upload a video.
+One webcam can serve one drive at a time. Personal accounts can choose their
+camera and run one drive each. Use separate browser profiles for separate logins
+on this computer. This local dashboard does not connect to remote cameras.
+Use **Sessions** to review completed drives.
+
+### Record a drive
+
 1. In the browser dashboard, choose a driver ID and camera, then click
    **Start monitoring**. The live preview and status cards show the current behavior,
    EAR, blink rate, PERCLOS and head pose.
@@ -223,3 +356,12 @@ driver_monitor/
   data/              CSV output
   tests/             unit tests: python -m pytest -q
 ```
+
+
+### Shared dashboard layout
+
+Admin, Employee and Driver use the same sidebar, page header, controls, cards,
+typography and theme. On phones the navigation becomes a scrollable bottom bar.
+Driver pages are Overview, Monitoring and My sessions. Start monitoring from
+Monitoring. Sessions continue when switching tabs, and report links open the
+relevant session. Role permissions and camera processing are unchanged.

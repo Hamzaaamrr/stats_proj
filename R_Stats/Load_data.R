@@ -9,9 +9,10 @@ samples <- read.csv(file.path(data_dir, "samples.csv"), colClasses = c(Driver_ID
 driver <- Sys.getenv("STATS_DRIVER")
 if (nzchar(driver)) {  
   sessions <- sessions[sessions$Driver_ID %in% driver, ]
-  events <- events[events$Session_ID %in% sessions$Session_ID, ]
-  samples <- samples[samples$Session_ID %in% sessions$Session_ID, ]
 }
+# Other cameras can still be writing rows. Only analyze completed sessions.
+events <- events[events$Session_ID %in% sessions$Session_ID, ]
+samples <- samples[samples$Session_ID %in% sessions$Session_ID, ]
 dir.create("output", showWarnings = FALSE) #all result tables go in R_Stats/output
 behaviors = c("Normal", "Drowsy", "Using Phone", "Distracted", "Drinking", "Eating")
 events$Behavior = factor(events$Behavior, levels = behaviors)

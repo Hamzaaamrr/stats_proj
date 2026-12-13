@@ -9,7 +9,10 @@ is told apart by Session_ID.
 """
 import csv
 import os
+import threading
 from datetime import datetime, timedelta
+
+_write_lock = threading.Lock()
 
 EVENT_FIELDS = ["Session_ID", "Event_ID", "Driver_ID", "Timestamp", "End_Time", "Duration_s",
                 "Behavior", "Trigger", "EAR", "EAR_Min", "Head_Pose", "Yaw", "Pitch", "Roll",
@@ -54,6 +57,13 @@ class SessionLogger:
         """Wall-clock time string for t seconds after the session started."""
         return (self.start + timedelta(seconds=t)).strftime(TIME_FMT)[:-3]
 
+    def _append(self, name, fields, row):
+        # Concurrent cameras share the files. Flush each row before another
+        # worker checks the header or appends from a different file handle.
+        with _write_lock:
+            self._writer(name, fields).writerow(row)
+            self._files[name][0].flush()
+
     def _writer(self, name, fields):
         if name not in self._files:
             path = os.path.join(self.data_dir, name)
@@ -73,13 +83,13 @@ class SessionLogger:
         row.update({"Session_ID": self.session_id, "Event_ID": self.event_no,
                     "Driver_ID": self.driver_id, "Timestamp": self.stamp(event.start),
                     "End_Time": self.stamp(event.end)})
-        self._writer("events.csv", EVENT_FIELDS).writerow(row)
+        self._append("events.csv", EVENT_FIELDS, row)
 
     def log_sample(self, t, values):
         row = {"Session_ID": self.session_id, "Driver_ID": self.driver_id,
                "Timestamp": self.stamp(t), "Time_s": round(t, 2)}
         row.update(values)
-        self._writer("samples.csv", SAMPLE_FIELDS).writerow(row)
+        self._append("samples.csv", SAMPLE_FIELDS, row)
 
     def log_session(self, end_t, info):
         row = {"Session_ID": self.session_id, "Driver_ID": self.driver_id,
@@ -87,7 +97,7 @@ class SessionLogger:
                "Duration_s": round(end_t, 1), "Events": self.event_no,
                "Risky_Events": self.risky_events}
         row.update(info)
-        self._writer("sessions.csv", SESSION_FIELDS).writerow(row)
+        self._append("sessions.csv", SESSION_FIELDS, row)
 
     def flush(self):
         for f, _ in self._files.values():

@@ -40,8 +40,8 @@
     unsafe: { hidden: new Set() },
     timeShare: { hidden: new Set(), sort: "session" },
     durations: { metric: "events", hidden: new Set() },
-    comparison: { hidden: new Set(), sort: "risk" },
-    risk: { sort: "risk" },
+    comparison: { hidden: new Set(), sort: "session" },
+    risk: { sort: "session" },
     accuracy: { hidden: new Set() },
   };
 
@@ -100,10 +100,12 @@
   function showTip(event, lines, anchor) {
     ui.tip.replaceChildren();
     lines.forEach((line, index) => {
-      ui.tip.append(el(index === 0 ? "strong" : "span", { text: line }));
+      ui.tip.append(index === 1 && anchor?.hasAttribute("data-risk-score") ?
+        scoreNumber(anchor.getAttribute("data-risk-score"), "risk", line) :
+        el(index === 0 ? "strong" : "span", { text: line }));
     });
     ui.tip.hidden = false;
-    const panelBox = ui.panel.getBoundingClientRect();
+    const panelBox = (viewer.open ? viewer : ui.panel).getBoundingClientRect();
     let x;
     let y;
     if (event && event.clientX) {
@@ -118,7 +120,7 @@
     const left = Math.min(Math.max(8, x + 14), panelBox.width - tipBox.width - 8);
     const top = Math.max(8, y - tipBox.height - 12);
     ui.tip.style.left = `${left}px`;
-    ui.tip.style.top = `${top}px`;
+    ui.tip.style.top = `${top + (viewer.open ? viewer.scrollTop : 0)}px`;
   }
 
   function hideTip() {
@@ -149,17 +151,17 @@
   const H = 250;
   const M = { t: 18, r: 14, b: 38, l: 48 };
 
-  function axes(svg, scale, yTitle, format, right = M.r) {
-    const ph = H - M.t - M.b;
+  function axes(svg, scale, yTitle, format, right = M.r, width = W, height = H, ticks = svg) {
+    const ph = height - M.t - M.b;
     const y = (v) => M.t + ph - (v / scale.max) * ph;
     for (let v = 0; v <= scale.max + 1e-9; v += scale.step) {
-      svg.append(svgEl("line", { x1: M.l, x2: W - right, y1: y(v), y2: y(v), class: v === 0 ? "chart-base" : "chart-grid" }));
-      svg.append(svgText(M.l - 8, y(v) + 3.5, format ? format(v) : fmt(v, 2), "chart-tick", "end"));
+      svg.append(svgEl("line", { x1: M.l, x2: width - right, y1: y(v), y2: y(v), class: v === 0 ? "chart-base" : "chart-grid" }));
+      ticks.append(svgText(M.l - 8, y(v) + 3.5, format ? format(v) : fmt(v, 2), "chart-tick", "end"));
     }
     if (yTitle) {
       const title = svgText(0, 0, yTitle, "chart-axis-title");
       title.setAttribute("transform", `translate(12 ${M.t + ph / 2}) rotate(-90)`);
-      svg.append(title);
+      ticks.append(title);
     }
     return y;
   }
@@ -168,8 +170,8 @@
    * Bar chart: categories on x, one or more series.
    * series: [{ name, color, values, colors? (per category) }]
    */
-  function barChart(o) {
-    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": o.label });
+  function barChart(o, width = W, height = H, fixed = null) {
+    const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, class: "chart", role: "img", "aria-label": o.label });
     const visible = o.series.filter((s) => !(o.hidden && o.hidden.has(s.name)));
     let max = 0;
     o.categories.forEach((_, i) => {
@@ -179,15 +181,16 @@
     (o.refLines || []).forEach((ref) => { max = Math.max(max, ref.y); });
     const scale = o.yMax ? { max: o.yMax, step: o.yStep || o.yMax / 4 } : niceScale(max);
     const right = o.refLines ? 84 : M.r; // room for the reference-line labels
-    const y = axes(svg, scale, o.yTitle, o.tickFormat, right);
-    const pw = W - M.l - right;
+    const y = axes(svg, scale, o.yTitle, o.tickFormat, right, width, height, fixed?.left);
+    const pw = width - M.l - right;
     const band = pw / Math.max(1, o.categories.length);
     const marks = svgEl("g", { class: "chart-marks" });
     const hits = svgEl("g");
+    const labels = svgEl("g");
 
     o.categories.forEach((category, i) => {
       const x0 = M.l + i * band;
-      svg.append(svgText(x0 + band / 2, H - M.b + 16, category, "chart-tick"));
+      svg.append(svgText(x0 + band / 2, height - M.b + 16, category, "chart-tick"));
       if (o.stacked) {
         const w = Math.min(band * 0.56, 70);
         const x = x0 + (band - w) / 2;
@@ -208,7 +211,7 @@
           hits.append(hit);
         });
         if (o.totalLabels && parts.length) {
-          svg.append(svgText(x + w / 2, y(acc) - 6, o.totalLabels(acc, i), "chart-value"));
+          labels.append(svgText(x + w / 2, y(acc) - 6, o.totalLabels(acc, i), "chart-value"));
         }
       } else {
         const n = Math.max(1, visible.length);
@@ -220,8 +223,13 @@
             const color = s.colors ? s.colors[i] : s.color;
             const mark = svgEl("path", { d: barPath(x, y(v), w, y(0) - y(v)), fill: color, class: "chart-mark" });
             marks.append(mark);
-            if (o.valueLabels) svg.append(svgText(x + w / 2, y(v) - 6, o.valueLabels(v, i), "chart-value"));
-            const hit = svgEl("rect", { x: x - 1.5, y: M.t, width: w + 3, height: H - M.t - M.b, class: "chart-hit" });
+            if (o.valueLabels) {
+              const label = svgText(x + w / 2, y(v) - 6, o.valueLabels(v, i), "chart-value");
+              if (o.riskScores) label.setAttribute("data-risk-score", v);
+              labels.append(label);
+            }
+            const hit = svgEl("rect", { x: x - 1.5, y: M.t, width: w + 3, height: height - M.t - M.b, class: "chart-hit" });
+            if (o.riskScores) hit.setAttribute("data-risk-score",v);
             bindHover(hit, mark, o.tooltip(category, s, v, i));
             hits.append(hit);
           }
@@ -232,10 +240,10 @@
 
     svg.append(marks);
     (o.refLines || []).forEach((ref) => {
-      svg.append(svgEl("line", { x1: M.l, x2: W - right, y1: y(ref.y), y2: y(ref.y), class: "chart-ref" }));
-      svg.append(svgText(W - right + 6, y(ref.y) + 3, ref.label, "chart-ref-label", "start"));
+      svg.append(svgEl("line", { x1: M.l, x2: width - right, y1: y(ref.y), y2: y(ref.y), class: "chart-ref" }));
+      (fixed?.right || svg).append(svgText(width - right + 6, y(ref.y) + 3, ref.label, "chart-ref-label", "start"));
     });
-    svg.append(hits);
+    svg.append(labels, hits);
     return svg;
   }
 
@@ -289,7 +297,7 @@
         const share = total ? count / total : null;
         const rect = svgEl("rect", {
           x: left + c * cell + 1, y: top + r * cell + 1, width: cell - 2, height: cell - 2, rx: 4,
-          fill: share == null ? "#f0f1f7" : SERIES_A,
+          fill: share == null ? "var(--surface-sunk)" : SERIES_A,
           "fill-opacity": share == null ? 1 : 0.1 + 0.9 * share,
           class: `chart-mark${r === c ? " heat-diagonal" : ""}`,
         });
@@ -340,7 +348,8 @@
     const tableNode = el("table", { class: "data-table" });
     tableNode.append(el("thead", {}, el("tr", {}, columns.map((c) => el("th", { text: c.replace(/_/g, " ") })))));
     const body = el("tbody");
-    rows.forEach((row) => body.append(el("tr", {}, columns.map((c) => el("td", { text: row[c] === "NA" ? "—" : row[c] })))));
+    rows.forEach((row) => body.append(el("tr", {}, columns.map((c) => c === "Risk_Score" ? el("td", {}, scoreNumber(num(row[c]),"risk")) :
+      el("td", { text: row[c] === "NA" ? "—" : ["Driver", "Driver_ID"].includes(c) ? displayDriverName(row[c]) : row[c] })))));
     tableNode.append(body);
     return el("details", { class: "stat-details" }, [
       el("summary", { text: caption || "Show R table" }),
@@ -367,13 +376,130 @@
 
   function tiles(items) {
     return el("div", { class: "stat-tiles" }, items.map(([label, value, extra]) => el("div", { class: "stat-tile" }, [
-      el("span", { text: label }), el("strong", { text: value }), extra ? el("small", { text: extra }) : null,
+      el("span", { text: label }), el("strong", { text: value, ...(label === "Average risk" ? {"data-risk-score":value === "—" ? "" : value} : {}) }), extra ? el("small", { text: extra }) : null,
     ])));
+  }
+
+  // Session plots share the same navigation in a card and in the large viewer.
+  const viewer = el("dialog", { class: "chart-viewer" });
+  const closeViewer = el("button", { type: "button", class: "button button-quiet", text: "Close ×" });
+  const stage = el("div", { class: "chart-stage" });
+  viewer.append(closeViewer, stage);
+  ui.panel.append(viewer);
+  let expanded = null;
+
+  function drawExpanded() {
+    const index = Array.from(stage.querySelectorAll("button")).indexOf(document.activeElement);
+    const chart = expanded.build();
+    viewer.setAttribute("aria-label", chart.querySelector("h3").textContent);
+    stage.replaceChildren(chart);
+    observePlots();
+    if (index >= 0) stage.querySelectorAll("button")[index]?.focus({ preventScroll: true });
+  }
+  closeViewer.onclick = () => viewer.close();
+  viewer.addEventListener("scroll", hideTip, true);
+  viewer.addEventListener("close", () => {
+    hideTip();
+    ui.panel.append(ui.tip);
+    stage.replaceChildren();
+    const { build, original } = expanded;
+    expanded = null;
+    if (!original.isConnected) return;
+    const updated = build();
+    updated.dataset.group = original.dataset.group;
+    original.replaceWith(updated);
+    observePlots();
+    updated.querySelector(".expand-plot")?.focus({ preventScroll: true });
+  });
+  window.addEventListener("hashchange", () => { if (viewer.open) viewer.close(); });
+
+  const sessionOrder = (a, b) => a.Session.localeCompare(b.Session, undefined, { numeric: true });
+  function sessionChart(key, build, options) {
+    const settings = state[key];
+    const n = options.categories.length;
+    const plot = el("div", { class: "session-plot" });
+    const canvas = el("div", { class: "session-canvas" });
+    const range = el("span", { class: "session-range" });
+    const expand = el("button", { type: "button", class: "expand-plot", text: "Expand ↗",
+      "aria-label": "Expand " + options.label });
+    const scroll = el("div", { class: "session-scroll", role: "region",
+      "aria-label": options.label + " · Scroll horizontally to browse sessions" });
+    const left = svgEl("svg", { width: M.l, "aria-hidden": "true" });
+    const right = svgEl("svg", { width: 84, "aria-hidden": "true" });
+    canvas.append(left, scroll);
+    if (options.refLines) canvas.append(right);
+    plot.append(canvas, el("div", { class: "plot-tools" }, [range, expand]));
+    expand.onclick = () => {
+      hideTip();
+      expanded = { build, original: plot.closest("article") };
+      viewer.append(ui.tip);
+      viewer.showModal();
+      drawExpanded();
+    };
+
+    // Only the bars scroll. Keep the axes fixed and the same SVG nodes alive
+    // during a drag so highlights and focus stay with their original sessions.
+    let band = 0, lastWidth = 0, lastHeight = 0;
+    function updateRange() {
+      const start = Math.round(scroll.scrollLeft / band);
+      const end = Math.min(n, start + Math.round(scroll.clientWidth / band));
+      const text = n === 1 ? "1 session" : `${start + 1}–${end} of ${n}`;
+      if (range.textContent !== text) range.textContent = text;
+    }
+    scroll.addEventListener("keydown", event => {
+      if (event.target !== scroll || !["Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      scroll.scrollLeft = event.key === "Home" ? 0 : scroll.scrollWidth;
+    });
+    scroll.addEventListener("scroll", () => {
+      if (!band || !scroll.clientWidth || !plot.isConnected) return;
+      hideTip();
+      const limit = scroll.scrollWidth - scroll.clientWidth;
+      if (limit > 0) settings.first = scroll.scrollLeft >= limit - 1 ? n : scroll.scrollLeft / band;
+      updateRange();
+    });
+    function draw() {
+      const available = scroll.clientWidth;
+      const height = viewer.contains(plot) ? Math.max(285, Math.min(460, innerHeight - 300)) : H;
+      if (!available || (available === lastWidth && height === lastHeight)) return;
+      lastWidth = available;
+      lastHeight = height;
+      const minBand = options.refLines ? 100 : 90;
+      const count = Math.min(n, Math.max(1, Math.floor(available / minBand)));
+      const span = Math.round(available * n / count);
+      band = span / n;
+      const width = M.l + span + (options.refLines ? 84 : M.r);
+      left.replaceChildren();
+      right.replaceChildren();
+      left.setAttribute("height", height);
+      right.setAttribute("height", height);
+      right.setAttribute("viewBox", `${M.l + span} 0 84 ${height}`);
+      const bars = barChart(options, width, height, { left, right });
+      bars.setAttribute("class", "session-bars");
+      bars.setAttribute("viewBox", `${M.l} 0 ${span} ${height}`);
+      bars.setAttribute("width", span);
+      bars.setAttribute("height", height);
+      scroll.replaceChildren(bars);
+      scroll.tabIndex = count < n ? 0 : -1;
+      scroll.scrollLeft = (settings.first ?? (settings.sort === "risk" ? 0 : n)) * band;
+      updateRange();
+    }
+    plot.redraw = draw;
+    return plot;
+  }
+
+  // Observe only mounted charts. Hidden chart groups get sized when opened.
+  const chartResize = new ResizeObserver(entries => {
+    for (const { target } of entries) target.redraw();
+  });
+  function observePlots() {
+    chartResize.disconnect();
+    for (const plot of ui.panel.querySelectorAll(".session-plot")) chartResize.observe(plot);
   }
 
   function sortControl(key, rerender) {
     return segmented([["risk", "Riskiest first"], ["session", "Session order"]], state[key].sort,
-      (value) => { state[key].sort = value; rerender(); }, "Sort");
+      (value) => { state[key].sort = value; delete state[key].first; rerender(); }, "Sort");
   }
 
   // ---------- the cards ----------
@@ -411,7 +537,7 @@
   }
 
   function unsafeCard() {
-    const rows = bySession(table("stat1_unsafe_activities"));
+    const rows = [...bySession(table("stat1_unsafe_activities"))].sort(sessionOrder);
     const names = ["Using Phone", "Eating", "Drinking"];
     if (!rows.length) return card({ title: "Phone, eating & drinking", source: "Stat1_frequency.R (part C)", filtered: true, body: empty("Run the analysis.") });
     const series = names.map((name) => ({ name, color: COLORS[name], values: rows.map((r) => num(r[name])) }));
@@ -419,7 +545,7 @@
     return card({
       title: "Phone, eating & drinking", source: "Stat1_frequency.R (part C)", filtered: true,
       legend: legend(series, state.unsafe.hidden, render),
-      body: barChart({
+      body: sessionChart("unsafe", unsafeCard, {
         label: "Phone, eating and drinking events per session",
         categories: rows.map((r) => r.Session), series, hidden: state.unsafe.hidden, yTitle: "Events",
         tooltip: (cat, s, v) => [`${cat} · ${s.name}`, `${v} event${v === 1 ? "" : "s"}`],
@@ -433,13 +559,14 @@
     let rows = bySession(table("stat2_time_per_session"));
     if (!rows.length) return card({ title: "Time per session", source: "Stat2_time_per_session.R", filtered: true, body: empty("Run the analysis.") });
     if (state.timeShare.sort === "risk") rows = [...rows].sort((a, b) => num(b.Risky) - num(a.Risky));
+    else rows = [...rows].sort(sessionOrder);
     const series = BEHAVIORS.map((name) => ({ name, color: COLORS[name], values: rows.map((r) => num(r[name])) }));
     const worst = rows.reduce((a, b) => (num(b.Risky) > num(a.Risky) ? b : a));
     return card({
       title: "Time per session", source: "Stat2_time_per_session.R", filtered: true,
       controls: [sortControl("timeShare", render)],
       legend: legend(series, state.timeShare.hidden, render),
-      body: barChart({
+      body: sessionChart("timeShare", timeShareCard, {
         label: "Percent of time in each behavior per session",
         categories: rows.map((r) => r.Session), series, hidden: state.timeShare.hidden, stacked: true,
         yTitle: "% of session time", tickFormat: (v) => `${v}%`,
@@ -452,7 +579,7 @@
   }
 
   function durationsCard() {
-    const rows = bySession(table("stat3_durations"));
+    const rows = [...bySession(table("stat3_durations"))].sort(sessionOrder);
     const s = state.durations;
     const metrics = { events: ["Events", "Events"], total: ["Total_s", "Total seconds"], mean: ["Mean_s", "Mean seconds"], longest: ["Longest_s", "Longest (s)"] };
     const controls = [segmented([["events", "Count"], ["total", "Total"], ["mean", "Mean"], ["longest", "Longest"]], s.metric,
@@ -468,7 +595,7 @@
     return card({
       title: "Drowsy & distracted events", source: "Stat3_durations.R", filtered: true, controls,
       legend: legend(series, s.hidden, render),
-      body: barChart({
+      body: sessionChart("durations", durationsCard, {
         label: "Drowsy and distracted events per session",
         categories: rows.map((r) => r.Session), series, hidden: s.hidden, yTitle,
         tooltip: (cat, ser, _v, i) => {
@@ -519,7 +646,7 @@
   function comparisonCard() {
     let rows = bySession(table("stat6_session_comparison"));
     if (!rows.length) return card({ title: "Session comparison", source: "Stat6_session_comparison.R", filtered: true, body: empty("Run the analysis.") });
-    if (state.comparison.sort === "session") rows = [...rows].sort((a, b) => a.Session.localeCompare(b.Session));
+    if (state.comparison.sort === "session") rows = [...rows].sort(sessionOrder);
     else rows = [...rows].sort((a, b) => num(b.Per_Minute) - num(a.Per_Minute));
     const names = BEHAVIORS.filter((b) => b !== "Normal" && rows[0][b] !== undefined);
     const series = names.map((name) => ({
@@ -530,7 +657,7 @@
       title: "Session comparison", source: "Stat6_session_comparison.R", filtered: true,
       controls: [sortControl("comparison", render)],
       legend: legend(series, state.comparison.hidden, render),
-      body: barChart({
+      body: sessionChart("comparison", comparisonCard, {
         label: "Risky events per minute per session",
         categories: rows.map((r) => r.Session), series, hidden: state.comparison.hidden, stacked: true,
         yTitle: "Risky events per minute",
@@ -546,24 +673,24 @@
     let rows = bySession(table("stat8_session_scores"));
     const drivers = table("stat8_driver_scores");
     if (state.risk.sort === "risk") rows = [...rows].sort((a, b) => num(b.Risk_Score) - num(a.Risk_Score));
-    else rows = [...rows].sort((a, b) => a.Session.localeCompare(b.Session));
+    else rows = [...rows].sort(sessionOrder);
     const driverTiles = drivers.length ? el("div", { class: "stat-tiles" }, drivers.map((d) => el("div", { class: "stat-tile" }, [
-      el("span", { text: `Driver ${d.Driver}` }),
-      el("strong", { text: d.Risk_Score }),
+      el("span", { text: displayDriverName(d.Driver) }),
+      el("strong", { text: d.Risk_Score, "data-risk-score": d.Risk_Score }),
       el("small", { class: "band-badge", "data-band": d.Band, text: `${d.Band} risk` }),
     ]))) : null;
     return card({
       title: "Risk score (0–100)", source: "Stat8_risk_score.R", filtered: true,
       controls: [sortControl("risk", render)],
       tiles: driverTiles,
-      body: rows.length ? barChart({
-        label: "Risk score per session",
+      body: rows.length ? sessionChart("risk", riskCard, {
+        label: "Risk score per session", riskScores:true,
         categories: rows.map((r) => r.Session),
         series: [{ name: "Risk score", values: rows.map((r) => num(r.Risk_Score)), colors: rows.map((r) => BANDS[r.Band]) }],
         yMax: 100, yStep: 25, yTitle: "Risk score",
         refLines: [{ y: 10, label: "Medium ≥ 10" }, { y: 25, label: "High ≥ 25" }],
         valueLabels: (v, i) => `${fmt(v)} · ${rows[i].Band}`,
-        tooltip: (cat, _s, v, i) => [`${cat} · driver ${rows[i].Driver}`, `Score ${fmt(v)} → ${rows[i].Band} risk`],
+        tooltip: (cat, _s, v, i) => [`${cat} · driver ${displayDriverName(rows[i].Driver)}`, `Score ${fmt(v)} → ${rows[i].Band} risk`],
       }) : empty("Sessions shorter than 60 s are left out of the risk score."),
       note: "Weights: Drowsy 3, Phone 3, Distracted 2, Drinking 1, Eating 1. Sessions under 60 s are left out.",
       table: rTable(table("stat8_session_scores")),
@@ -674,7 +801,7 @@
 
     const scoreTile = el("div", { class: "stat-tile" }, [
       el("span", { text: "Risk score" }),
-      el("strong", { text: score ? score.Risk_Score : "—" }),
+      el("strong", { text: score ? score.Risk_Score : "—", "data-risk-score": score?.Risk_Score ?? "" }),
       score
         ? el("small", { class: "band-badge", "data-band": score.Band, text: `${score.Band} risk` })
         : el("small", { text: "Drives under 60 s get no score" }),
@@ -685,7 +812,7 @@
       el("div", { class: "report-head" }, [
         el("div", {}, [
           el("h3", { id: "reportTitle", text: `Trip report for session ${sessionId}` }),
-          el("p", { text: `Driver ${session.Driver_ID}, ${started}, ${Math.round(total)} seconds long` }),
+          el("p", { text: `Driver ${displayDriverName(session.Driver_ID)}, ${started}, ${Math.round(total)} seconds long` }),
         ]),
         print,
       ]),
@@ -774,11 +901,13 @@
       const [before, after] = summary.scored.slice(-2);
       const change = Number((after.Score - before.Score).toFixed(1));
       const trend = change ? `${change > 0 ? "rose" : "fell"} by ${Math.abs(change)} points` : "stayed the same";
-      notes.push(`Risk ${trend} between the last two scored drives, ${before.Session} (${before.Score}) and ${after.Session} (${after.Score}).`);
+      notes.push([document.createTextNode(`Risk ${trend} between the last two scored drives, ${before.Session} (`),
+        scoreNumber(before.Score,"risk"),document.createTextNode(`) and ${after.Session} (`),
+        scoreNumber(after.Score,"risk"),document.createTextNode(").")]);
     }
     return el("div", { class: "stat-card insights" }, [
       el("h3", { text: "Driving insights" }),
-      el("ul", {}, notes.map((text) => el("li", { text }))),
+      el("ul", {}, notes.map((text) => typeof text === "string" ? el("li", { text }) : el("li",{},text))),
     ]);
   }
 
@@ -793,7 +922,7 @@
       return el("p", { class: "comparison-hint", text: "To compare drivers, record a regular trip for a second driver and run analysis with All drivers selected." });
     }
     const picker = (label) => el("select", { "aria-label": label },
-      names.map((name) => el("option", { value: name, text: name })));
+      names.map((name) => el("option", { value: name, text: displayDriverName(name) })));
     const left = picker("First driver");
     const right = picker("Second driver");
     left.value = names.includes(ui.driver.value) ? ui.driver.value : names[0];
@@ -804,7 +933,9 @@
       const a = metrics(left.value);
       const b = metrics(right.value);
       body.replaceChildren(...a.map(([label, value], i) => el("tr", {}, [
-        el("th", { scope: "row", text: label }), el("td", { text: value }), el("td", { text: b[i][1] }),
+        el("th", { scope: "row", text: label }),
+        label === "Average risk" ? el("td", {}, scoreNumber(num(value),"risk",value)) : el("td", { text: value }),
+        label === "Average risk" ? el("td", {}, scoreNumber(num(b[i][1]),"risk",b[i][1])) : el("td", { text: b[i][1] }),
       ])));
     }
     // Selecting the opposite driver swaps the columns.
@@ -861,6 +992,7 @@
 
   function render() {
     hideTip();
+    if (viewer.open) return drawExpanded();
     // Chart controls are rebuilt with their chart. Keep keyboard focus in place.
     const focusIndex = Array.from(ui.grid.querySelectorAll("button")).indexOf(document.activeElement);
     renderReport();
@@ -878,6 +1010,7 @@
       }
     }
     ui.grid.replaceChildren(...charts);
+    observePlots();
     showChartGroup(ui.filters.querySelector('[aria-pressed="true"]').dataset.group);
     if (focusIndex >= 0) ui.grid.querySelectorAll("button")[focusIndex]?.focus({ preventScroll: true });
   }
@@ -891,9 +1024,11 @@
 
   function showResults(result, driver = "") {
     if (!driver) allResults = result;
+    if (viewer.open) viewer.close();
+    for (const settings of Object.values(state)) delete settings.first;
     data = result;
     ui.driver.replaceChildren(el("option", { value: "", text: "All drivers" }),
-      ...result.drivers.map((name) => el("option", { value: name, text: name })));
+      ...result.drivers.map((name) => el("option", { value: name, text: displayDriverName(name) })));
     ui.driver.value = driver;
     ui.driver.disabled = !result.r_available;
     ui.session.disabled = false;
@@ -915,6 +1050,7 @@
 
   async function call(url, options = {}) {
     const response = await fetch(url, { cache: "no-store", ...options });
+    if (response.status === 401) location.replace("/login");
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error || `Request failed (${response.status}).`);
     return payload;

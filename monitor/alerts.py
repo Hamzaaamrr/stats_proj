@@ -29,8 +29,7 @@ class AlertManager:
         if now - self._last_beep < self.cooldown:
             return
         self._last_beep = now
-        urgent = behavior in ("Drowsy", "Using Phone", "Distracted")
-        threading.Thread(target=_beep, args=(urgent,), daemon=True).start()
+        threading.Thread(target=_beep, args=(behavior,), daemon=True).start()
 
     @staticmethod
     def draw_banner(frame, behavior, confidence):
@@ -46,13 +45,20 @@ class AlertManager:
                     cv2.LINE_AA)
 
 
-def _beep(urgent):
+TONES = {
+    "Drowsy": (1500, 1500, 1500),
+    "Using Phone": (850, 1200, 1600),
+    "Distracted": (1350, 900, 1350),
+    "Eating": (750, 1000),
+    "Drinking": (1000, 750),
+}
+
+
+def _beep(behavior):
     if sys.platform.startswith("win"):
         import winsound
-        if urgent:
-            for _ in range(3):
-                winsound.Beep(1500, 200)
-        else:
-            winsound.Beep(1000, 300)
+        for frequency in TONES[behavior]:
+            winsound.Beep(frequency, 150)
+            time.sleep(.055)
     else:
         print("\a", end="", flush=True)  # terminal bell on macOS/Linux

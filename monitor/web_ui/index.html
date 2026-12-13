@@ -6,66 +6,44 @@
   <meta name="theme-color" content="#1b1748">
   <title>Driver Monitor</title>
   <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/account.js"></script>
+  <script src="/assets/driver-names.js" defer></script>
+  <script src="/assets/score-colors.js" defer></script>
+  <link rel="stylesheet" href="/assets/insights.css">
+  <link rel="stylesheet" href="/assets/employee.css">
+  <script src="/assets/insights.js" defer></script>
+  <script src="/assets/employee.js" defer></script>
   <script src="/assets/app.js" defer></script>
   <script src="/assets/stats.js" defer></script>
+  <link rel="stylesheet" href="/assets/dashboard.css">
+  <script src="/assets/dashboard.js" defer></script>
 </head>
-<body data-defaults="{{ defaults|tojson|forceescape }}">
+<body class="dashboard" data-role="{{ g.account.role }}" data-driver-names="{{ driver_names|tojson|forceescape }}" data-defaults="{{ defaults|tojson|forceescape }}">
   <a class="skip-link" href="#content">Skip to content</a>
   <div class="shell">
-    <aside class="rail">
-      <a class="brand" href="#/start" aria-label="Driver Monitor, set up a session">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32" fill="none">
-            <circle cx="16" cy="16" r="11" stroke="currentColor" stroke-width="2.4"/>
-            <circle cx="16" cy="16" r="3.2" fill="currentColor"/>
-            <path d="M5.5 14.5c4 .8 7 .8 10.5.8s6.5 0 10.5-.8M16 19.2V27" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
-          </svg>
-        </span>
-        <span class="brand-name">Driver Monitor</span>
-      </a>
-
-      <nav class="nav" aria-label="Pages">
-        <a class="nav-link" href="#/start" data-route="start">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-          <span>New session</span>
-        </a>
-        <a class="nav-link" href="#/live" data-route="live">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/></svg>
-          <span>Live view</span>
-          <i class="nav-live-dot" id="navLiveDot" hidden></i>
-        </a>
-        <a class="nav-link" href="#/sessions" data-route="sessions">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
-          <span>Sessions</span>
-        </a>
-        <a class="nav-link" href="#/stats" data-route="stats">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-7"/></svg>
-          <span>Statistics</span>
-        </a>
-      </nav>
-
-      <p class="rail-note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>Camera and session data stay on this computer.</p>
-    </aside>
+    {% include "navigation.html" %}
 
     <div class="workspace">
       <header class="topbar">
-        <h1 class="page-title" id="pageTitle">New session</h1>
+        <h1 class="page-title" id="pageTitle">Overview</h1>
         <div class="topbar-right">
+          {% include "controls.html" %}
           <span class="status-pill" id="connectionStatus" data-state="ready"><i></i><span>Ready</span></span>
           <span class="session-chip" id="sessionChip" hidden><span id="sessionId">No active session</span></span>
-          <a class="button button-quiet top-action" id="topStart" href="#/start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New session</a>
-          <button class="button button-stop top-action" id="topStop" type="button" hidden>
+          <span id="topStart" hidden></span>
+          <button class="button button-stop top-action" id="topStop" data-admin-only type="button" hidden>
             <span class="stop-square" aria-hidden="true"></span> Stop session
           </button>
         </div>
       </header>
 
       <main id="content" tabindex="-1">
+        {% include "employee.html" %}
         <!-- PAGE: NEW SESSION -->
-        <section class="page" data-page="start" aria-labelledby="startTitle">
+        <section id="sessionSettings" hidden inert aria-label="Session settings">
           <div class="page-intro page-head">
-            <h2 id="startTitle">Set up a drive</h2>
-            <p>Driver and camera settings are saved with each session for later comparison.</p>
+            <h2 id="startTitle">Session settings</h2>
+            <p>Start a simulated session for testing or presentations. Drivers start their own drives from My drives. For concurrent demos, use different cameras or uploaded videos.</p>
           </div>
           <div class="start-layout">
             <form id="settingsForm" class="setup-form" autocomplete="off">
@@ -203,7 +181,13 @@
         </section>
 
         <!-- PAGE: LIVE VIEW -->
-        <section class="page" data-page="live" aria-label="Live view" hidden>
+        <section class="page" data-page="live" aria-label="Live monitoring" hidden>
+          <section id="livePicker" aria-label="Live sessions" hidden>
+            <div class="live-picker-heading">
+              <h2 id="liveCount">Live sessions</h2>
+            </div>
+            <div id="liveChoices" role="group" aria-labelledby="liveCount"></div>
+          </section>
           <div class="live-layout">
             <div class="live-main">
               <div class="video-stage" id="videoStage">
@@ -214,8 +198,8 @@
                     <path d="m32 20 11-6v20l-11-6V20Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
                   </svg>
                   <strong id="emptyTitle">No drive in progress</strong>
-                  <span id="emptyText">Set up a session to turn the camera on.</span>
-                  <a class="button button-primary" id="emptyAction" href="#/start">Set up a session</a>
+                  <span id="emptyText">Driver sessions appear here when monitoring starts.</span>
+                  <span id="emptyAction" hidden></span>
                 </div>
                 <div class="risk-banner" id="riskBanner" hidden>
                   <span class="risk-icon" aria-hidden="true">!</span>
@@ -225,14 +209,14 @@
               </div>
 
               <div class="control-bar">
-                <button class="button button-stop button-large" id="stopButton" type="button" disabled>
+                <button class="button button-stop button-large" id="stopButton" data-admin-only type="button" disabled>
                   <span class="stop-square" aria-hidden="true"></span> Stop session
                 </button>
-                <button class="button button-quiet" id="recalibrateButton" type="button" disabled>Recalibrate</button>
-                <button class="button button-quiet" id="muteButton" type="button" disabled>Mute alerts</button>
+                <button class="button button-quiet" id="recalibrateButton" data-admin-only type="button" disabled>Recalibrate</button>
+                <button class="button button-quiet" id="muteButton" data-admin-only type="button" disabled>Mute alerts</button>
                 <span class="live-message" id="liveMessage" role="status">Ready when you are.</span>
               </div>
-              <p class="key-help">Keyboard: <kbd>Q</kbd> or <kbd>Esc</kbd> stops, <kbd>C</kbd> recalibrates, <kbd>M</kbd> mutes.</p>
+              <p class="key-help" data-admin-only>Keyboard: <kbd>Q</kbd> or <kbd>Esc</kbd> stops, <kbd>C</kbd> recalibrates, <kbd>M</kbd> mutes.</p>
             </div>
 
             <div class="live-side">
@@ -276,7 +260,7 @@
                 </div>
               </section>
 
-              <section class="label-card" id="trueLabelField" hidden aria-labelledby="labelTitle">
+              <section class="label-card" id="trueLabelField" data-admin-only hidden aria-labelledby="labelTitle">
                 <h3 id="labelTitle">What is the driver really doing?</h3>
                 <p>Change this as you act out each behavior. The app compares it with what it detects.</p>
                 <div class="label-buttons" id="trueLabelButtons" role="group" aria-labelledby="labelTitle">
@@ -290,6 +274,13 @@
               </section>
             </div>
           </div>
+          <section class="detail-card" id="liveReport" hidden>
+            <div class="detail-head"><h3>Session statistics</h3><span id="liveTotals"></span></div>
+            <div class="staff-split">
+              <div id="liveDistribution"></div>
+              <div><h3>Live incident log</h3><div id="incidentLog" class="staff-scroll"></div></div>
+            </div>
+          </section>
         </section>
 
         <!-- PAGE: SESSIONS -->
@@ -309,23 +300,34 @@
             </div>
           </div>
 
+          <div id="staffFilters" class="staff-fields">
+            <label class="form-field">Date<input type="date" id="filterDate"></label>
+            {% for id,label,options in [
+              ('Score','Risk band',['High','Medium','Low','Unscored']),
+              ('Review','Review',['Pending','Reviewed','Flagged'])] %}
+              <label class="form-field">{{ label }}<select id="filter{{ id }}"><option value="">All</option>
+                {% for option in options %}<option>{{ option }}</option>{% endfor %}
+              </select></label>
+            {% endfor %}
+            <button id="resetFilters" class="button button-quiet">Clear filters</button>
+          </div>
           <div class="table-card">
             <table class="data-table session-list">
               <thead>
                 <tr>
                   <th class="select-column"><input id="selectAllSessions" type="checkbox" aria-label="Select all visible sessions"></th>
                   <th>Session</th>
+                  <th><span class="visually-hidden">Actions</span></th>
                   <th>Driver</th>
                   <th>Started</th>
                   <th>Duration</th>
                   <th>Events</th>
                   <th>Risky events</th>
-                  <th>Calibration</th>
-                  <th><span class="visually-hidden">Actions</span></th>
+                  <th>Safety</th><th>Review</th><th>Calibration</th>
                 </tr>
               </thead>
               <tbody id="historyRows">
-                <tr><td class="table-empty" colspan="9">Loading sessions...</td></tr>
+                <tr><td class="table-empty" colspan="11">Loading sessions...</td></tr>
               </tbody>
             </table>
             <p id="noHistoryMatches" role="status" hidden>No matches on this page. Try another driver or session ID.</p>
@@ -348,6 +350,8 @@
               </div>
             </div>
             <dl class="detail-summary" id="detailSummary"></dl>
+            <div class="detail-head"><h3 id="evidenceHeading">Video evidence</h3><button class="button button-quiet" id="reviewToggle"></button></div>
+            <div id="staffEvidence"></div>
             <div class="table-card table-card-inner">
               <table class="data-table">
                 <thead><tr><th>Time</th><th>Behavior</th><th>Duration</th><th>Trigger</th><th>Alert</th></tr></thead>

@@ -6,6 +6,7 @@ Test mode (--test-mode): runs temporarily without saving session, event, or samp
        data. Press 0-5 to set the true label shown by the desktop preview.
 """
 import argparse
+from collections import Counter, deque
 import os
 import queue
 import sys
@@ -19,13 +20,15 @@ import yaml
 
 from monitor import BEHAVIORS, RISKY
 from monitor.alerts import AlertManager
-from monitor.calibration import Calibrator
+from monitor.calibration import Calibrator, GuidedCalibrator, camera_checks
+from monitor.personal_stats import safety, MIN_SAMPLES
 from monitor.camera import FrameSource
 from monitor.distraction import DistractionTracker
 from monitor.drowsiness import DrowsinessTracker
 from monitor.face import FaceAnalyzer
 from monitor.head_pose import estimate_head_pose, pose_from_matrix
 from monitor.logger import SessionLogger, next_session_id
+from monitor.recording import BackgroundRecorder
 from monitor.objects import GROUP_TO_BEHAVIOR, ObjectTracker, expand_box
 from monitor.overlay import draw_calibration, draw_face, draw_objects, draw_panel
 from monitor.state import FrameSignals, StateMachine
@@ -168,14 +171,18 @@ class MonitorWorker:
         self.stop_event = threading.Event()
         self.commands = queue.Queue()
         self.lock = threading.Lock()
+        self.frame_ready = threading.Condition(self.lock)
         self.frame = None
+        self.driver_frame = None
         self.frame_version = 0
         self.metrics = {}
         self.message = "Starting monitor..."
         self.error = ""
         self.finished = False
+        self.recording = False
+        self.video_error = ""
         self.saved = False
-        self.session_id = None
+        self.session_id = settings.get("session_id")
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self):
@@ -191,14 +198,22 @@ class MonitorWorker:
         with self.lock:
             return {
                 "frame": self.frame,
+                "driver_frame": self.driver_frame,
                 "frame_version": self.frame_version,
                 "metrics": dict(self.metrics),
                 "message": self.message,
                 "error": self.error,
                 "finished": self.finished,
                 "saved": self.saved,
+                "recording": self.recording,
+                "video_error": self.video_error,
                 "session_id": self.session_id,
             }
+
+    def wait_for_frame(self, version):
+        with self.frame_ready:
+            self.frame_ready.wait_for(
+                lambda: self.frame_version != version or self.finished, timeout=.5)
 
     def _set_message(self, message):
         with self.lock:
@@ -208,6 +223,7 @@ class MonitorWorker:
         face_analyzer = None
         source = None
         run = None
+        recorder = None
         failure = None
         try:
             self._set_message("Loading face detection model...")
@@ -245,7 +261,7 @@ class MonitorWorker:
                 self.settings["video"] or None,
             )
             data_dir = self.cfg["logging"]["data_dir"]
-            self.session_id = next_session_id(data_dir)
+            self.session_id = self.session_id or next_session_id(data_dir)
             args = argparse.Namespace(
                 driver=self.settings["driver"],
                 test_mode=self.settings["test_mode"],
@@ -253,6 +269,7 @@ class MonitorWorker:
                 no_objects=not self.settings["objects"],
                 video=self.settings["video"] or None,
                 dashboard=True,
+                guided=self.settings.get("guided", False),
                 lighting=self.settings["lighting"],
                 camera_position=self.settings["camera_position"],
                 glasses=self.settings["glasses"],
@@ -266,6 +283,8 @@ class MonitorWorker:
                 voice=bool(self.settings.get("voice")),
             )
             run = Runner(self.cfg, args, self.session_id, face_analyzer, detector, alerts, identifier, hands)
+            if self.settings.get("record_video"):
+                recorder = BackgroundRecorder(data_dir)
             self._set_message(f"Monitoring session {self.session_id}")
 
             while not self.stop_event.is_set():
@@ -279,22 +298,39 @@ class MonitorWorker:
                 frame, t = source.read()
                 if frame is None:
                     break
+                # The runner draws landmarks and diagnostics onto the image in place.
+                driver_frame = frame.copy() if recorder is not None else None
                 run.step(frame, t)
+                if recorder and (not args.guided or run.logger is not None):
+                    recorder.submit(frame, t)
                 with self.lock:
-                    self.frame = frame.copy()
+                    if recorder:
+                        self.recording = bool(recorder.start is not None and not recorder.error)
+                        self.video_error = recorder.error
+                    self.frame = frame
+                    self.driver_frame = driver_frame
                     self.frame_version += 1
                     self.metrics = run.snapshot()
+                    self.frame_ready.notify_all()
         except Exception as exc:
             failure = exc
             traceback.print_exc()
         finally:
             if run is not None:
                 try:
+                    # Preserve short recordings stopped during the initial calibration.
+                    if recorder and recorder.start is not None and run.logger is None and failure is None:
+                        run.logger = SessionLogger(data_dir, self.session_id, args.driver)
                     run.finish()
                 except Exception as exc:
                     if failure is None:
                         failure = exc
                     traceback.print_exc()
+            if recorder:
+                recorder.finish(run.logger if failure is None else None, getattr(run, "t0", None))
+                with self.lock:
+                    self.recording = False
+                    self.video_error = recorder.error
             if source is not None:
                 try:
                     source.release()
@@ -329,6 +365,7 @@ class MonitorWorker:
                 else:
                     self.message = "Monitor stopped."
                 self.finished = True
+                self.frame_ready.notify_all()
 
 
 class Runner:
@@ -360,6 +397,10 @@ class Runner:
             self.gestures = GestureTracker(cfg["gestures"])
             if not args.video:
                 self.hand_background = BackgroundDetector(hands)
+        self.guided = getattr(args, "guided", False)
+        self.sample_counts = Counter()
+        self.recent_incidents = deque(maxlen=25)
+        self.live_stats = {}
         self.frame_no = 0
         self.true_label = "Normal" if args.test_mode else ""
         self.fps, self._last_wall = 0.0, None
@@ -382,7 +423,8 @@ class Runner:
     # ---- calibration -------------------------------------------------------
     def start_calibration(self):
         d = self.cfg["drowsiness"]
-        self.calibrator = Calibrator(self.cfg["calibration"]["seconds"], d["ear_ratio"], d["ear_fallback"])
+        factory = GuidedCalibrator if self.guided else Calibrator
+        self.calibrator = factory(self.cfg["calibration"]["seconds"], d["ear_ratio"], d["ear_fallback"])
         self.calib = None
         # Only the first calibration picks the driver; recalibrating mid-drive keeps them.
         if getattr(self, "identifier", None) is not None and self.logger is None:
@@ -412,6 +454,9 @@ class Runner:
             self.logger = SessionLogger(
                 self.cfg["logging"]["data_dir"], self.session_id, self.args.driver)
             self.next_sample = 0.0
+        elif getattr(self, "guided", False):
+            # Never backfill paused calibration time with the next behavior.
+            self.next_sample = t - self.t0
         msg = "OK" if self.calib["ok"] else "face not seen clearly, using default thresholds"
         print(f"Calibration {msg}: EAR baseline={self.calib['ear_baseline']}, "
               f"threshold={self.calib['ear_threshold']}, yaw0={self.calib['yaw0']}, pitch0={self.calib['pitch0']}")
@@ -430,8 +475,14 @@ class Runner:
         if self.calib is None:
             if self.driver_check is not None:
                 self.driver_check.add(frame)  # before drawing, so the face print sees a clean frame
+            if self.guided:
+                checks = camera_checks(frame, face, pose)
+                self.metrics["checks"] = checks
+                self.metrics["setup_seconds"] = self.calibrator.seconds
+                calibrated = self.calibrator.observe(t, checks, ear, pose)
+            else:
+                calibrated = self.calibrator.add(t, ear, pose)
             draw_face(frame, face, False)
-            calibrated = self.calibrator.add(t, ear, pose)
             self.metrics.update({
                 "behavior": "Calibrating",
                 "calibration_progress": self.calibrator.progress(t),
@@ -441,7 +492,7 @@ class Runner:
             })
             if calibrated:
                 self.finish_calibration(t)
-            else:
+            elif not self.guided:
                 draw_calibration(frame, self.calibrator.progress(t))
             return
 
@@ -509,7 +560,7 @@ class Runner:
                                head_pose=ds.head_pose, blink_rate=dz.blink_rate, candidates=candidates)
         finished = self.state.update(signals)
         if finished and self.logger is not None:
-            self.logger.log_event(finished)
+            self._log_event(finished)
         behavior, conf = self.state.behavior, self.state.confidence
         self.metrics = {
             "behavior": behavior,
@@ -529,6 +580,12 @@ class Runner:
 
         if self.logger is not None and st >= self.next_sample:
             self.next_sample += self.cfg["logging"]["sample_every"]
+            self.sample_counts[behavior] += 1
+            # Refresh aggregates only at the existing sample cadence.
+            self.live_stats = dict(started=round(self.logger.start.timestamp() * 1000),
+                                   samples=self.sample_counts.total(), required=MIN_SAMPLES,
+                                   normal=self.sample_counts["Normal"], counts=dict(self.sample_counts),
+                                   live_safety=safety(self.sample_counts, provisional=True))
             self.logger.log_sample(st, {
                 "Behavior": behavior, "Trigger": self.state.trigger,
                 "EAR": _r(ear), "Head_Pose": ds.head_pose, "Yaw": _r(rel[0], 1), "Pitch": _r(rel[1], 1),
@@ -558,6 +615,14 @@ class Runner:
 
     def snapshot(self):
         metrics = dict(self.metrics)
+        if self.logger is not None:
+            metrics.update(self.live_stats)
+            metrics.update(elapsed=round(self.last_t, 2), risky=self.logger.risky_events,
+                           incidents=tuple(self.recent_incidents))
+            event = self.state.event if self.calib is not None else None
+            if event and event.behavior in RISKY:
+                metrics["incident_start"] = event.start
+                metrics["risky"] += 1
         metrics["audio_enabled"] = self.alerts.audio
         metrics["voice_alerts"] = getattr(self.alerts, "voice", False)
         metrics["true_label"] = self.true_label
@@ -577,11 +642,17 @@ class Runner:
         elif self.args.test_mode and ord("0") <= key <= ord("5"):
             self.true_label = BEHAVIORS[key - ord("0")]
 
+    def _log_event(self, event):
+        self.logger.log_event(event)
+        if event.behavior in RISKY:
+            self.recent_incidents.appendleft(dict(name=event.behavior, start=event.start,
+                length=round(event.duration, 2), confidence=round(100 * sum(event.confs) / len(event.confs))))
+
     def _close_event(self):
         if self.calib is not None and self.logger is not None:
             ev = self.state.close(self.last_t)
             if ev and ev.duration > 0:
-                self.logger.log_event(ev)
+                self._log_event(ev)
 
     def _update_fps(self):
         now = time.perf_counter()
