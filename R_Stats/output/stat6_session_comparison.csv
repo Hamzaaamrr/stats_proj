@@ -1,6 +1,8 @@
-"Session","Driver","Minutes","Risky_Events","Per_Minute","Drowsy","Using Phone","Distracted","Eating"
-"S03","Hamza",2.3,18,7.83,0,11,0,7
-"S04","Hamza",3.6,16,4.44,4,5,3,4
-"S02","Hamza",3.6,14,3.89,3,6,5,0
-"S01","Hamza",0.7,2,2.86,0,2,0,0
-"S05","Hamza",1.1,2,1.82,0,0,2,0
+"Session","Driver","Minutes","Risky_Events","Per_Minute","Drowsy","Using Phone","Distracted","Drinking","Eating"
+"S07","Hamza",1.6,13,8.12,2,3,4,2,2
+"S03","Hamza",2.3,18,7.83,0,11,0,0,7
+"S06","Hamza",3.2,22,6.88,5,4,6,2,5
+"S04","Hamza",3.6,16,4.44,4,5,3,0,4
+"S02","Hamza",3.6,14,3.89,3,6,5,0,0
+"S01","Hamza",0.7,2,2.86,0,2,0,0,0
+"S05","Hamza",1.1,2,1.82,0,0,2,0,0

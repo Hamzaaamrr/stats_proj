@@ -11,8 +11,8 @@ face (from the face landmarks) and look for three gestures:
 "Gripping" means the fingers are bent around something. An open hand (fingers
 straight, e.g. showing an empty palm or touching the face) never counts.
 
-Chewing = the mouth opening and closing in a steady rhythm (about 1-3 times per
-second). It is only measured while no hand covers the mouth (a hand over the
+Chewing = repeated lip or jaw movement, including chewing with closed lips.
+It is only measured while no hand covers the mouth (a hand over the
 lips makes them look like they move). Talking looks similar, so chewing alone
 never counts as eating: a bite (short visit with a gripping hand) must come first.
 
@@ -29,6 +29,7 @@ HAND_MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmark
 
 # Face landmark indices (MediaPipe face mesh, 478 points)
 LEFT_EAR, RIGHT_EAR = 234, 454           # outer edges of the face, at ear height
+NOSE, CHIN = 1, 152
 LIP_TOP, LIP_BOTTOM, LIP_LEFT, LIP_RIGHT = 13, 14, 61, 291
 # Hand landmark indices (21 points)
 PALM = [0, 5, 9, 13, 17]                 # wrist + finger knuckles
@@ -60,6 +61,7 @@ class FaceGeometry:
     ears: tuple
     width: float
     mouth_open: float  # lip gap divided by mouth width (0 = closed)
+    jaw_ratio: float   # nose-to-chin distance divided by face width
 
 
 def face_geometry(landmarks):
@@ -69,7 +71,9 @@ def face_geometry(landmarks):
     mouth = pts[[LIP_TOP, LIP_BOTTOM, LIP_LEFT, LIP_RIGHT]].mean(axis=0)
     mouth_width = float(np.linalg.norm(pts[LIP_LEFT] - pts[LIP_RIGHT])) or 1.0
     mouth_open = float(np.linalg.norm(pts[LIP_TOP] - pts[LIP_BOTTOM])) / mouth_width
-    return FaceGeometry(mouth, (pts[LEFT_EAR], pts[RIGHT_EAR]), max(width, 1.0), mouth_open)
+    width = max(width, 1.0)
+    jaw_ratio = float(np.linalg.norm(pts[CHIN] - pts[NOSE])) / width
+    return FaceGeometry(mouth, (pts[LEFT_EAR], pts[RIGHT_EAR]), width, mouth_open, jaw_ratio)
 
 
 def hand_key_points(hand):
@@ -124,6 +128,57 @@ class ChewingDetector:
         return cycles >= self.min_cycles and (span <= 0 or cycles / span <= self.max_hz)
 
 
+class JawDetector:
+    """Count repeated chin movements while the head is relatively still."""
+
+    def __init__(self, cfg):
+        self.window = cfg["chew_window"]
+        self.cycles = cfg["chew_min_cycles"]
+        self.amplitude = cfg.get("jaw_min_amplitude", 0.012)
+        self.pose_limit = cfg.get("jaw_pose_limit", 5)
+        self.values = deque()
+
+    def update(self, t, ratio, pitch, yaw):
+        # Nodding and turning can change the apparent nose-to-chin distance.
+        if not self.values or t - self.values[-1][0] > 0.4:
+            self.values.clear()
+            self.pitch, self.yaw = pitch, yaw
+        for angle, baseline in ((pitch, self.pitch), (yaw, self.yaw)):
+            if angle is not None and baseline is not None and abs(angle - baseline) > self.pose_limit:
+                self.values.clear()
+                self.pitch, self.yaw = pitch, yaw
+                break
+
+        self.values.append((t, ratio))
+        while self.values and t - self.values[0][0] > self.window:
+            self.values.popleft()
+        if len(self.values) < 8:
+            return False
+
+        # Smooth isolated landmark jumps. Count a reversal only after the chin
+        # travels the minimum distance, so a single large movement plus jitter
+        # cannot stand in for several chews.
+        values = np.array([value for _, value in self.values])
+        smooth = np.median(np.lib.stride_tricks.sliding_window_view(values, 3), axis=1)
+        low = high = smooth[0]
+        direction = 0
+        turns = []
+        for (when, _), value in zip(list(self.values)[1:-1], smooth):
+            low, high = min(low, value), max(high, value)
+            if direction != 1 and value - low >= self.amplitude:
+                direction, high = 1, value
+                turns.append(when)
+            elif direction != -1 and high - value >= self.amplitude:
+                direction, low = -1, value
+                turns.append(when)
+        if len(turns) < 2 * self.cycles or t - turns[-1] > 0.8:
+            return False
+        # Two reversals per chew. Measure the rate during motion, not pauses.
+        recent = turns[-2 * self.cycles:]
+        span = recent[-1] - recent[0]
+        return span > 0 and 0.75 <= (len(recent) - 1) / (2 * span) <= 3.5
+
+
 @dataclass
 class GestureStatus:
     candidates: dict = field(default_factory=dict)  # group -> (confidence, trigger)
@@ -138,6 +193,7 @@ class GestureTracker:
     def __init__(self, cfg):
         self.cfg = cfg
         self.chewing = ChewingDetector(cfg["chew_window"], cfg["chew_min_amplitude"], cfg["chew_min_cycles"])
+        self.jaw = JawDetector(cfg)
         self.ear_since = None
         self.ear_last = -1e9
         self.drink_since = None
@@ -147,13 +203,14 @@ class GestureTracker:
         self.last_bite = -1e9          # end of the last short gripping visit
         self.last = GestureStatus()
 
-    def update(self, t, hands, landmarks, pitch=None):
+    def update(self, t, hands, landmarks, pitch=None, yaw=None):
         """hands: list of (21, 2) pixel arrays. landmarks: face points or None.
         pitch: head pitch relative to calibration (negative = tilted back)."""
         cfg = self.cfg
         status = GestureStatus(hands=hands or [])
         if landmarks is None:
             self.chewing.update(t, None)
+            self.jaw.values.clear()
             self.ear_since = self.drink_since = self.visit_start = None
             self.last = status
             return status
@@ -162,7 +219,7 @@ class GestureTracker:
         at_mouth = [h for h in status.hands if hand_at_mouth(h, geo, cfg["mouth_radius"])]
         status.hand_near_face = bool(at_ear or at_mouth) or any(
             distance_to(h, geo.mouth, geo.width) < cfg["near_face_radius"] for h in status.hands)
-        # Only watch the lips for chewing when no hand covers them.
+        # A hand covering the mouth makes both measurements unreliable.
         status.chewing = self.chewing.update(t, None if at_mouth else geo.mouth_open)
 
         # Phone call: a GRIPPING hand held at the ear. An open hand resets the timer
@@ -201,9 +258,16 @@ class GestureTracker:
         if self.drink_since is not None and t - self.drink_since >= cfg["drink_seconds"]:
             status.candidates["drink"] = (0.7, "hand_to_mouth+head_tilt")
 
-        # Eating: chewing soon after a bite. Both are needed.
-        if status.chewing and t - self.last_bite <= cfg["chew_after_visit"]:
-            status.candidates["food"] = (0.65, "bite+chewing")
+        # Only look for subtle jaw motion after a bite, once the hand is gone.
+        recent_bite = t - self.last_bite <= cfg["chew_after_visit"]
+        if at_mouth or not recent_bite:
+            self.jaw.values.clear()
+        else:
+            jaw_chewing = self.jaw.update(t, geo.jaw_ratio, pitch, yaw)
+            if status.chewing or jaw_chewing:
+                trigger = "bite+chewing" if status.chewing else "bite+jaw_chewing"
+                status.chewing = True
+                status.candidates["food"] = (0.65, trigger)
 
         self.last = status
         return status

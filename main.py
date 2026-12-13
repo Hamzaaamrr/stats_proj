@@ -465,7 +465,8 @@ class Runner:
                     self.hand_background.submit(frame)
             elif hands_turn:
                 self.last_hands = self.hand_tracker.detect(frame)
-            gest = self.gestures.update(st, self.last_hands, face.landmarks if face else None, rel[1])
+            gest = self.gestures.update(st, self.last_hands, face.landmarks if face else None,
+                                        pitch=rel[1], yaw=rel[0])
         hand_near_face = bool(gest and gest.hand_near_face)
         # With a hand near the face, YOLO also zooms into the face area and accepts weaker hits.
         crop = expand_box(face_box, self.cfg["objects"]["crop_margin"]) if hand_near_face and face_box else None

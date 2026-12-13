@@ -133,7 +133,10 @@ main { flex: 1; padding: 30px 36px 48px; outline: none; }
 .start-layout, .setup-form, .form-group, .form-field, .form-field input, .form-field select { min-width: 0; }
 .form-group { margin: 0; padding: 20px 22px 22px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 .form-group legend { display: flex; align-items: center; gap: 10px; float: left; width: 100%; margin-bottom: 14px; padding: 0; font: 600 18px/1.2 var(--display); }
-.form-grid { clear: both; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.form-grid { clear: both; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.session-options summary { cursor: pointer; font: 600 18px/1.2 var(--display); }
+.session-options summary::marker, .session-options summary:hover { color: var(--violet); }
+.session-options p { margin: 10px 0 16px; color: var(--ink-soft); font-size: 14px; }
 .form-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .form-field { display: grid; gap: 6px; align-content: start; font-size: 14px; font-weight: 600; color: var(--ink-soft); }
 .form-field small { color: var(--muted); font-size: 12.5px; font-weight: 500; }

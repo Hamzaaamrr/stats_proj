@@ -60,7 +60,9 @@ gestures:                   # hand + mouth clues (work even when YOLO misses the
   bite_max_seconds: 3.0     # (longer = resting a hand on the face, not eating)
   chew_after_visit: 10      # chewing within 10 s after a bite = eating
   chew_window: 4            # look at the last 4 seconds of mouth movement
-  chew_min_amplitude: 0.06  # mouth must open and close at least this much
+  chew_min_amplitude: 0.06  # minimum lip movement as a fraction of mouth width
+  jaw_min_amplitude: 0.012  # minimum chin movement as a fraction of face width
+  jaw_pose_limit: 5         # degrees of head movement before restarting the jaw count
   chew_min_cycles: 3        # and at least 3 times in that window
 
 state:

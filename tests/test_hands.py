@@ -9,7 +9,7 @@ import yaml
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from monitor.hands import (FINGERS, LEFT_EAR, LIP_BOTTOM, LIP_LEFT, LIP_RIGHT, LIP_TOP, RIGHT_EAR,
+from monitor.hands import (CHIN, NOSE, FINGERS, LEFT_EAR, LIP_BOTTOM, LIP_LEFT, LIP_RIGHT, LIP_TOP, RIGHT_EAR,
                            WRIST, ChewingDetector, GestureTracker, face_geometry, fingers_straight,
                            is_gripping)
 from monitor.objects import Detection, ObjectTracker
@@ -22,6 +22,7 @@ def face(mouth_open=0.1):
     """A fake face 200 px wide: ears at x=100 and x=300, mouth at (200, 285)."""
     pts = np.zeros((478, 2))
     pts[LEFT_EAR], pts[RIGHT_EAR] = (100, 200), (300, 200)
+    pts[NOSE], pts[CHIN] = (200, 250), (200, 340)
     pts[LIP_LEFT], pts[LIP_RIGHT] = (180, 285), (220, 285)
     gap = mouth_open * 40  # mouth width is 40 px
     pts[LIP_TOP], pts[LIP_BOTTOM] = (200, 285 - gap / 2), (200, 285 + gap / 2)
@@ -115,6 +116,50 @@ def test_bite_then_chewing_means_eating():
     status, _ = run(tracker, 4.0, [ON_WHEEL], start=t, mouth=chew)
     assert status.chewing
     assert status.candidates["food"][1] == "bite+chewing"
+
+
+def jaw_frames(tracker, start=0.6, seconds=4, fps=20, amplitude=2, head_motion=0, hz=1.5):
+    for i in range(int(seconds * fps)):
+        wave = math.sin(2 * math.pi * hz * i / fps)
+        pts = face(0)
+        pts[CHIN, 1] += amplitude * wave
+        # Include camera distance changes and translation.
+        pts = pts * (1 + 0.05 * wave) + 10
+        yield tracker.update(start + i / fps, [], pts, pitch=head_motion * wave, yaw=0)
+
+
+def test_closed_mouth_chewing_after_a_bite():
+    for fps in (10, 20, 30):
+        tracker = GestureTracker(CFG)
+        run(tracker, 0.6, [GRIP_AT_MOUTH])
+        statuses = list(jaw_frames(tracker, fps=fps))
+        assert not any(s.chewing for s in statuses[:fps])
+        assert statuses[-1].chewing
+        assert statuses[-1].candidates["food"][1] == "bite+jaw_chewing"
+
+
+def test_jaw_motion_needs_a_recent_bite():
+    tracker = GestureTracker(CFG)
+    assert not any(s.candidates for s in jaw_frames(tracker))
+    run(tracker, 0.6, [GRIP_AT_MOUTH], start=5)
+    tracker.update(5.6, [], face(0))
+    assert not any(s.candidates for s in jaw_frames(tracker, start=16))
+
+
+def test_jaw_rejects_nods_jitter_and_fast_vibration():
+    for motion in (dict(head_motion=10), dict(amplitude=0.6), dict(hz=5, fps=40)):
+        tracker = GestureTracker(CFG)
+        run(tracker, 0.6, [GRIP_AT_MOUTH])
+        assert not any(s.candidates for s in jaw_frames(tracker, **motion))
+
+
+def test_jaw_motion_resets_when_face_is_lost_or_covered():
+    for hands, landmarks in [([], None), ([GRIP_AT_MOUTH], face(0))]:
+        tracker = GestureTracker(CFG)
+        run(tracker, 0.6, [GRIP_AT_MOUTH])
+        assert not any(s.chewing for s in jaw_frames(tracker, seconds=1.2))
+        tracker.update(1.8, hands, landmarks)
+        assert not any(s.chewing for s in jaw_frames(tracker, start=1.9, seconds=1.2))
 
 
 def test_hand_resting_on_mouth_is_not_eating():
