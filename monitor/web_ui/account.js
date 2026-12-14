@@ -31,7 +31,13 @@
     });
 
     async function post(url, data, button, error) {
+      const originalLabel = button.textContent;
+      const authAction = ["/api/login", "/api/register", "/api/setup"].includes(url);
       button.disabled = true;
+      if (authAction) {
+        button.textContent = url === "/api/login" ? "Signing in…" : "Creating account…";
+        button.setAttribute("aria-busy", "true");
+      }
       if (error) error.hidden = true;
       try {
         const response = await fetch(url, {
@@ -53,6 +59,10 @@
           error.hidden = false;
         }
         button.disabled = false;
+        if (authAction) {
+          button.textContent = originalLabel;
+          button.removeAttribute("aria-busy");
+        }
       }
     }
 

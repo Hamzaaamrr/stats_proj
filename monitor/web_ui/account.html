@@ -3,8 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ {'admin':'Admin dashboard','user':'My drives','login':('Create account' if signup or setup else 'Sign in')}[page] }} | Driver Monitor</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/driver-sense.svg">
+  <title>{{ {'admin':'Admin dashboard','user':'My drives','login':('Create account' if signup or setup else 'Sign in')}[page] }} | Driver Sense</title>
   <link rel="stylesheet" href="/assets/app.css">
+  {% if page == 'login' %}<link rel="stylesheet" href="/assets/auth.css">{% endif %}
   <script src="/assets/account.js"></script>
   <script src="/assets/driver-names.js" defer></script>
   <script src="/assets/score-colors.js" defer></script>
@@ -33,11 +35,39 @@
       </header>
   {% else %}
   <header class="portal-header">
-    <strong class="wordmark"><svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="16" cy="16" r="12"/><circle cx="16" cy="16" r="3"/><path d="M4 14L13 16M28 14L19 16M16 19V28"/></svg>Driver Monitor</strong>
+    <img class="sense-logo" src="/assets/driver-sense-logo.png" alt="Driver Sense" width="2172" height="724">
     {% include "controls.html" %}
   </header>
   {% endif %}
   <main id="content" tabindex="-1">
+  {% if page == 'login' %}
+    <aside class="auth-welcome" aria-labelledby="welcomeTitle">
+      <div class="auth-welcome-copy">
+        <h2 id="welcomeTitle">A clearer view.<br> A more mindful drive.</h2>
+        <p>A little awareness goes a long way. Get to know your driving patterns, one session at a time.</p>
+      </div>
+      <div class="auth-journey" aria-hidden="true">
+        <svg viewBox="0 0 500 300" fill="none">
+          <path class="journey-guide" d="M-30 258H180C300 258 330 178 245 154S124 70 236 70H530"/>
+          <path class="journey-route" d="M-30 258H180C300 258 330 178 245 154S124 70 236 70H530"/>
+          <path class="journey-center" d="M-30 258H180C300 258 330 178 245 154S124 70 236 70H530"/>
+          <circle class="journey-stop" cx="95" cy="258" r="10"/>
+          <circle class="journey-stop" cx="385" cy="70" r="10"/>
+          <g class="journey-marker" transform="translate(245 154) rotate(24)">
+            <rect x="-21" y="-30" width="42" height="60" rx="14"/>
+            <path d="M-12-14Q0-20 12-14L10-4H-10ZM-10 12H10L12 19Q0 24-12 19Z"/>
+            <path d="M-15-4V9M15-4V9"/>
+          </g>
+        </svg>
+        <span class="journey-caption">Make room for better habits.</span>
+      </div>
+      <ul class="auth-benefits">
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>Live driver monitoring</li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>Your personal drive history</li>
+      </ul>
+    </aside>
+    <div class="auth-form-side">
+  {% endif %}
   {% if page == 'admin' %}
     {% if report is defined %}{% include "admin.html" %}{% endif %}
     <section data-admin-page="accounts" {% if report is defined %}hidden{% endif %}>
@@ -93,22 +123,16 @@
       </section>
   {% endif %}
   {% if page != 'user' %}
-    <section class="portal-box credentials">
+    <section class="portal-box credentials"{% if page == 'login' %} aria-labelledby="authTitle"{% endif %}>
       {% if page == 'login' %}
-      <svg class="road" viewBox="0 0 440 118" aria-hidden="true">
-        <defs><linearGradient id="dusk" x2="0" y2="1"><stop stop-color="#292461"/><stop offset="1" stop-color="#ac8aff"/></linearGradient></defs>
-        <rect width="440" height="118" fill="url(#dusk)"/>
-        <circle cx="295" cy="58" r="32" fill="#ffd396"/>
-        <path fill="#51469a" d="M0 67L72 45 113 63 176 38 250 73 325 53 365 62 440 31V118H0Z"/>
-        <path fill="#242254" d="M0 54L89 74 124 67 232 80 318 71 380 50 440 65V118H0Z"/>
-        <path fill="#12132d" d="M0 84L440 77V118H0Z"/>
-        <path fill="#776bea" d="M243 78Q171 85 126 118H328Q218 90 243 78Z"/>
-        <path fill="#302b66" d="M242 78Q179 87 143 118H309Q215 90 242 78Z"/>
-        <path stroke="#fff3cc" stroke-width="3" stroke-dasharray="12 6 6 4 3 3" fill="none" d="M220 120Q207 92 240 79"/>
-        <path stroke="#ffd396" stroke-width="2" d="M55 17v4m-2-2h4m90 6h2m207-8h2m-101 4h2M98 36h2m300-9h2"/>
-      </svg>
-      <h1>{{ 'Create your admin account' if setup else 'Create account' if signup else 'Sign in' }}</h1>
-      <p>{{ 'Set up the first account on this computer.' if setup else 'Use your name for your profile and your email to sign in.' if signup else 'Enter your email and password to continue.' }}</p>
+      {% if not setup %}
+      <nav class="auth-tabs" aria-label="Account access">
+        <a href="/login"{% if not signup %} aria-current="page"{% endif %}>Sign in</a>
+        <a href="/register"{% if signup %} aria-current="page"{% endif %}>Create account</a>
+      </nav>
+      {% endif %}
+      <h1 id="authTitle">{{ 'Let’s get you set up.' if setup else 'Your journey starts here.' if signup else 'Welcome back.' }}</h1>
+      <p class="auth-intro">{{ 'Create the first admin account on this computer.' if setup else 'Create an account to start your personal drive history.' if signup else 'Good to see you. Sign in to your dashboard.' }}</p>
       {% else %}<h2>Add account</h2>{% endif %}
       {% set new = setup or signup or page == 'admin' %}
       <form action="{{ '/api/accounts' if page == 'admin' else '/api/setup' if setup else '/api/register' if signup else '/api/login' }}" method="post">
@@ -151,6 +175,10 @@
       </p>
       {% endif %}
     </section>
+    {% if page == 'login' %}
+      <p class="auth-local-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>Accounts and drive data are stored on this computer.</p>
+    </div>
+    {% endif %}
   {% if page == 'admin' %}</div></section>{% endif %}
   {% else %}
     <script src="/assets/monitoring.js" defer></script>

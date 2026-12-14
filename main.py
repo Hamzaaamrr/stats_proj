@@ -1,4 +1,4 @@
-"""Driver Monitoring System - main program.
+"""Driver Sense - main program.
 
 Run:   python main.py --driver D01
 Keys:  q/Esc = stop, c = recalibrate, m = mute/unmute
@@ -39,7 +39,7 @@ FACE_MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmark
 
 
 def parse_args():
-    p = argparse.ArgumentParser(description="Driver Monitoring System")
+    p = argparse.ArgumentParser(description="Driver Sense")
     p.add_argument("--driver", default="D01", help="driver ID, e.g. D01")
     p.add_argument("--session", help="session ID (default: next free S01, S02, ...)")
     p.add_argument("--camera", type=int, help="camera index (default from config.yaml)")

@@ -1,4 +1,5 @@
 """Tk dashboard for the live driver monitoring session."""
+from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -21,7 +22,7 @@ class DriverMonitorApp:
         self.args = args
         self.worker_factory = worker_factory
         self.root = tk.Tk()
-        self.root.title("Driver Monitor")
+        self.root.title("Driver Sense")
         self.root.geometry("1260x820")
         self.root.minsize(1060, 720)
         self.root.configure(bg=BG)
@@ -98,7 +99,9 @@ class DriverMonitorApp:
         header = ttk.Frame(self.root, style="App.TFrame", padding=(24, 18, 24, 14))
         header.grid(row=0, column=0, sticky="ew")
         header.columnconfigure(0, weight=1)
-        ttk.Label(header, text="Driver Monitor", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        with Image.open(Path(__file__).parent / "web_ui" / "driver-sense-logo.png") as logo:
+            self.brand_image = ImageTk.PhotoImage(logo.resize((168, 56), Image.Resampling.LANCZOS))
+        tk.Label(header, image=self.brand_image, bg="white", borderwidth=0).grid(row=0, column=0, sticky="w")
         ttk.Label(header, text="Real-time driver safety dashboard",
                   style="Subtitle.TLabel").grid(row=1, column=0, sticky="w", pady=(3, 0))
         self.connection_label = tk.Label(

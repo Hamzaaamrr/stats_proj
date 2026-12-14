@@ -544,7 +544,8 @@ def create_app(worker_factory, defaults=None, initial_video="", data_dir=None):
 
     @app.before_request
     def allow_loopback_requests_only():
-        if request.endpoint == "static" and not request.path.endswith((".css", ".js")):
+        if (request.endpoint == "static" and not request.path.endswith((".css", ".js"))
+                and request.path not in ("/assets/driver-sense-logo.png", "/assets/driver-sense.svg")):
             abort(404)
         host = request.host.rsplit(":", 1)[0].strip("[]").lower()
         if host not in ("127.0.0.1", "localhost"):

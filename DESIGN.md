@@ -1,4 +1,4 @@
-# Driver Monitor dashboard design
+# Driver Sense dashboard design
 
 The three dashboards use Operate mode. Drivers run short sessions, employees
 supervise and review, and admins manage access and data.
@@ -39,3 +39,16 @@ Use separate solid action/status fills and light status foregrounds in dark
 mode. Teal text on dark surfaces must use the bright success color, while
 white-on-teal telltale panels retain the dark solid fill. Keep behavior chart
 categories consistent across roles and themes.
+
+Account entry stays in Operate mode and extends the violet dashboard identity.
+Login, registration and first-admin setup share auth.css, loaded only on these
+pages. Desktop pairs a lavender welcome panel and geometric route motif with
+a plain, centered form, limited to 390px. Keep the existing Driver Sense logo,
+system typography, password controls and account endpoints. Sign-in and
+registration links use a segmented navigation with aria-current. Submission
+buttons show progress and restore their labels on failure.
+
+Below 820px, the welcome panel becomes a short heading; supporting copy and
+decorative route are hidden to prioritize the form. Inputs use 16px text and
+50px targets. Dark mode uses a muted plum panel and the shared theme tokens.
+The route enters once on desktop, with no animation under reduced motion.

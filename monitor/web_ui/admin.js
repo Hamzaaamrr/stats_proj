@@ -27,7 +27,7 @@
     }
     const title = document.querySelector("[data-admin-page]:not([hidden]) h1");
     id("dashboardTitle").textContent = ({overview:"Overview",participants:"Participants",compare:"Compare",accounts:"Accounts",exports:"Exports"})[key];
-    document.title = title.textContent + " | Driver Monitor";
+    document.title = title.textContent + " | Driver Sense";
     if (id("participantDialog").open) id("participantDialog").close();
     window.scrollTo(0,0);
   }

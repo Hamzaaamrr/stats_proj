@@ -1,4 +1,4 @@
-/* Driver Monitor — "dashboard telltale" theme.
+/* Driver Sense — "dashboard telltale" theme.
    Light, cool workspace; deep indigo navigation; violet for actions;
    teal / amber / rose only for driver state (like warning lights in a car). */
 :root {
@@ -82,10 +82,12 @@ select:disabled { cursor: wait; }
 /* ---------- shell ---------- */
 .shell { display: grid; grid-template-columns: 222px minmax(0, 1fr); min-height: 100vh; }
 .rail { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 28px; padding: 22px 14px; background: var(--rail); color: var(--rail-text); }
-.brand { display: flex; align-items: center; gap: 11px; padding: 0 8px; color: #fff; text-decoration: none; }
-.brand-mark { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: var(--violet); color: #fff; }
-.brand-mark svg { width: 26px; height: 26px; }
-.brand-name { font: 600 19px/1 var(--display); letter-spacing: .01em; }
+.brand { display:flex; align-items:center; padding:0 5px; }
+.sense-logo { display:block; width:100%; height:auto; }
+.portal-header .sense-logo { width:min(190px, 58vw); }
+.brand .sense-logo, [data-theme="dark"] .portal-header .sense-logo {
+  filter:invert(1) hue-rotate(180deg) brightness(1.15);
+}
 .nav { display: grid; gap: 4px; }
 .nav-link { position: relative; display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: var(--radius); color: var(--rail-text); font-size: 15px; font-weight: 600; text-decoration: none; transition: background .15s, color .15s; }
 .nav-link svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -554,12 +556,12 @@ main { flex: 1; padding: 30px 36px 48px; outline: none; }
     --amber-soft: #49351f;
     --rose-soft: #502638;
   }
-  [data-theme="dark"] :is(.button-primary,.brand-mark,.skip-link,.nav-link[aria-current="page"],.seg button[aria-pressed="true"],.label-buttons button[aria-pressed="true"],.switch-option input:checked + .switch) { background: #6452d8; }
+  [data-theme="dark"] :is(.button-primary,.skip-link,.nav-link[aria-current="page"],.seg button[aria-pressed="true"],.label-buttons button[aria-pressed="true"],.switch-option input:checked + .switch) { background: #6452d8; }
   [data-theme="dark"] :focus-visible { outline-color: var(--violet); }
   [data-theme="dark"] input::placeholder { color: #9da3c1; opacity: 1; }
 }
 [data-role="employee"] :is(#deleteSelected,.select-column,.face-chips button,.switch-option:has(#registerFace)) { display:none !important; }
-.account-controls, .portal-header, .wordmark, .account-row {
+.account-controls, .portal-header, .account-row {
   display:flex; align-items:center; gap:14px; flex-wrap:wrap;
 }
 .account-controls { justify-content:flex-end; font-size:14px; color:var(--muted); }
@@ -571,8 +573,6 @@ main { flex: 1; padding: 30px 36px 48px; outline: none; }
 }
 .account-controls :is(a,button):hover, #reveal:hover { text-decoration:underline; }
 .portal-header { padding:16px 4%; justify-content:space-between; border-bottom:1px solid var(--line); background:var(--surface); }
-.wordmark { font:600 21px var(--display); gap:9px; }
-.wordmark svg { width:36px; padding:3px; background:#5742dc; color:white; border-radius:10px; }
 .portal main { max-width:1120px; margin:auto; padding:48px 24px; }
 .portal h1 { line-height:1.15; margin-bottom:9px; font-size:31px; }
 .portal p:not(.form-error), .portal small, .portal dt { color:var(--muted); }

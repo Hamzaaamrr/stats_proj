@@ -2,7 +2,6 @@
 .dashboard { --display:var(--body); font-variant-numeric:tabular-nums; }
 .dashboard .shell { grid-template-columns:222px minmax(0,1fr); }
 .dashboard .rail { overflow-y:auto; gap:26px; padding:24px 14px; }
-.dashboard .brand-name { font-size:18px; }
 .dashboard .nav { display:grid; gap:5px; }
 .dashboard .nav-link { min-height:46px; padding:10px 12px; font-size:14px; gap:10px; }
 .dashboard .nav-link span { overflow-wrap:anywhere; }

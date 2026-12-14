@@ -117,7 +117,7 @@
     ui.pageTitle.textContent = PAGES[route];
     ui.topStart.hidden = true;
     ui.topStop.hidden = !running || route !== "live";
-    document.title = `${PAGES[route]} | Driver Monitor`;
+    document.title = `${PAGES[route]} | Driver Sense`;
     document.dispatchEvent(new CustomEvent("page-shown", { detail: { route } }));
   }
 

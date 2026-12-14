@@ -1,4 +1,6 @@
-# Driver Monitoring System
+# Driver Sense
+
+<img src="assets/branding/driver-sense-logo.png" width="280" alt="Driver Sense">
 
 A webcam app that watches the driver and warns about **drowsiness**, **distraction**,
 **phone use**, **eating** and **drinking**. Every event is saved to CSV files for the

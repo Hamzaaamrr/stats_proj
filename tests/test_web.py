@@ -344,6 +344,8 @@ def test_bootstrap_and_credentials(tmp_path):
     assert visitor.get("/video-feed").status_code == 401
     assert visitor.get("/api/status").status_code == 401
     assert visitor.get("/assets/index.html").status_code == 404
+    assert visitor.get("/assets/driver-sense-logo.png").mimetype == "image/png"
+    assert visitor.get("/assets/driver-sense.svg").mimetype == "image/svg+xml"
     account = {"username": "Test Driver", "email": "admin@example.org", "password": "test password 123"}
     for invalid in ({"email": "bad@"}, {"password": "short"}, {"password": 123}):
         assert visitor.post("/api/setup", json=account | invalid).status_code == 400

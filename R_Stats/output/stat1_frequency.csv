@@ -1,7 +1,7 @@
 "Behavior","Events","Events_Percent","Seconds","Time_Percent"
-"Normal",151,48.6,1200,67.9
-"Drowsy",27,8.7,129,7.3
-"Using Phone",42,13.5,163,9.2
-"Distracted",38,12.2,94,5.3
-"Drinking",15,4.8,37,2.1
-"Eating",38,12.2,144,8.1
+"Normal",160,48.9,1288,68.3
+"Drowsy",29,8.9,139,7.4
+"Using Phone",44,13.5,175,9.3
+"Distracted",41,12.5,104,5.5
+"Drinking",15,4.6,37,2
+"Eating",38,11.6,144,7.6

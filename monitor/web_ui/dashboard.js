@@ -29,7 +29,7 @@
       else link.removeAttribute("aria-current");
     }
     document.getElementById("dashboardTitle").textContent = titles[page];
-    document.title = titles[page] + " | Driver Monitor";
+    document.title = titles[page] + " | Driver Sense";
     if (page !== "sessions") {
       for (const video of document.querySelectorAll(".drive-list video")) video.pause();
     }
