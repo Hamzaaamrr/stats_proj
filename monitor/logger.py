@@ -24,7 +24,7 @@ SAMPLE_FIELDS = ["Session_ID", "Driver_ID", "Timestamp", "Time_s", "Behavior", "
 SESSION_FIELDS = ["Session_ID", "Driver_ID", "Start_Time", "End_Time", "Duration_s", "Lighting",
                   "Camera_Position", "Glasses", "Test_Mode", "Source", "Calibrated",
                   "EAR_Baseline", "EAR_Threshold", "Yaw_Baseline", "Pitch_Baseline",
-                  "Events", "Risky_Events", "Notes"]
+                  "Events", "Risky_Events", "Notes", "Verification"]
 
 TIME_FMT = "%Y-%m-%d %H:%M:%S.%f"
 
@@ -68,6 +68,18 @@ class SessionLogger:
         if name not in self._files:
             path = os.path.join(self.data_dir, name)
             new = not os.path.exists(path) or os.path.getsize(path) == 0
+            if name == "sessions.csv" and not new:
+                # Upgrade the original header once under the same lock as appends.
+                with open(path, newline="", encoding="utf-8-sig") as source:
+                    reader = csv.DictReader(source)
+                    old_rows = list(reader) if reader.fieldnames == SESSION_FIELDS[:-1] else None
+                if old_rows is not None:
+                    temporary = path + ".upgrade"
+                    with open(temporary, "w", newline="", encoding="utf-8") as dest:
+                        writer = csv.DictWriter(dest, fieldnames=SESSION_FIELDS)
+                        writer.writeheader()
+                        writer.writerows(old_rows)
+                    os.replace(temporary, path)
             f = open(path, "a", newline="", encoding="utf-8")
             w = csv.DictWriter(f, fieldnames=fields)
             if new:

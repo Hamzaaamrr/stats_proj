@@ -87,7 +87,7 @@
   let detailSession = "";
 
   // ---------- pages ----------
-  const PAGES = { overview: "Overview", grid: "Camera grid", compare: "Compare", live: "Live monitoring", sessions: "Sessions", stats: "Statistics" };
+  const PAGES = { overview: "Overview", grid: "Camera grid", review: "AI review", compare: "Compare", live: "Live monitoring", sessions: "Sessions", stats: "Statistics" };
 
   function currentRoute() {
     const route = (location.hash.match(/^#\/(\w+)/) || [])[1];
@@ -242,48 +242,24 @@
     }
 
     updateDriverCard(metrics);
-    speakWarning(risk ? behavior : "", metrics);
+    driveSpeech.warn(risk && !metrics.account_check ? behavior : "", metrics);
     ui.riskBanner.hidden = !risk;
     if (risk) {
       ui.riskText.textContent = `${behavior} detected · ${Math.round(confidence * 100)}% confidence`;
     }
   }
 
-  // ---------- spoken warnings ----------
-  const SPOKEN = {
-    Drowsy: "You look tired. Stay alert.",
-    Distracted: "Eyes on the road.",
-    "Using Phone": "Put the phone down.",
-    Eating: "Please focus on driving.",
-    Drinking: "Please focus on driving.",
-  };
-  const REPEAT_MS = 8000; // say it again every 8 seconds while it continues
-  let spokenBehavior = "";
-  let spokenAt = 0;
-
-  function speakWarning(behavior, metrics) {
-    if (!("speechSynthesis" in window)) return;
-    if (!behavior || !metrics.voice_alerts || metrics.audio_enabled === false) {
-      spokenBehavior = "";
-      return;
-    }
-    const now = Date.now();
-    if (behavior === spokenBehavior && now - spokenAt < REPEAT_MS) return;
-    spokenBehavior = behavior;
-    spokenAt = now;
-    window.speechSynthesis.cancel();
-    const line = new SpeechSynthesisUtterance(SPOKEN[behavior] || "Please focus on driving.");
-    line.rate = 1.05;
-    window.speechSynthesis.speak(line);
-  }
-
   // ---------- driver recognition ----------
   const DRIVER_NOTES = {
-    checking: () => "Checking who is driving...",
+    checking: () => "Checking face…",
+    verified: () => "Verified against saved face",
+    enrolled: () => "Face enrolled for future drives",
+    mismatch: () => "Face does not match this account",
+    unavailable: () => "Face verification unavailable",
     recognized: (score) => `Recognized by face (${Math.round(score * 100)}% match)`,
     registered: () => "Face saved. Next time this driver is recognized automatically.",
     unknown: () => "Face not recognized. Using the typed Driver ID.",
-    no_face: () => "Face not seen clearly. Using the typed Driver ID.",
+    no_face: () => "Face verification inconclusive.",
     typed: () => "Typed Driver ID",
   };
   let lastDriverStatus = "";
@@ -555,7 +531,7 @@
       const row = document.createElement("tr");
       const cell = document.createElement("td");
       cell.className = "table-empty";
-      cell.colSpan = 11;
+      cell.colSpan = 12;
       cell.textContent = "No sessions match these filters.";
       row.appendChild(cell);
       ui.historyRows.appendChild(row);
@@ -615,6 +591,9 @@
       appendCell(row, (session.reviewed ? "Reviewed" : "Pending") + (session.safety?.band === "High" ? " · Flagged" : ""));
       appendCell(row, session.Calibrated === "1" ? "Calibrated" : "Fallback",
         session.Calibrated === "1" ? "calibration-ok" : "calibration-failed");
+      appendCell(row, verificationLabel(session.Verification),
+        session.Verification === "verified" ? "calibration-ok" :
+        session.Verification === "mismatch" ? "calibration-failed" : "");
 
       const detailCell = document.createElement("td");
       const detailButton = document.createElement("button");
@@ -657,7 +636,7 @@
       const row = document.createElement("tr");
       const cell = document.createElement("td");
       cell.className = "table-empty";
-      cell.colSpan = 11;
+      cell.colSpan = 12;
       cell.textContent = error.message;
       row.appendChild(cell);
       ui.historyRows.appendChild(row);
@@ -689,6 +668,7 @@
       ui.detailSummary.replaceChildren();
       summaryItem("Driver", displayDriverName(session.Driver_ID));
       summaryItem("Started", formatDate(session.Start_Time));
+      summaryItem("Verification", verificationLabel(session.Verification));
       summaryItem("Duration", formatDuration(session.Duration_s));
       summaryItem("Source", session.Source);
       summaryItem("Lighting", session.Lighting);

@@ -153,6 +153,7 @@
     </section>
   {% if page == 'admin' %}</div></section>{% endif %}
   {% else %}
+    <script src="/assets/monitoring.js" defer></script>
     <script src="/assets/personal.js" defer></script>
     <h2 class="driver-heading" data-driver-page="overview">Driving overview</h2>
     <p data-driver-page="overview">{{ g.account.username }} · {{ drives.total }} saved {{ 'drive' if drives.total == 1 else 'drives' }}</p>
@@ -160,7 +161,7 @@
       <div class="personal-controls">
         <div>
           <h2 id="driveState" aria-live="polite">Camera monitoring</h2>
-          <p id="driveMessage">Check your camera and look forward for calibration. Video saves locally without audio once calibration finishes.</p>
+          <p id="driveMessage">Look forward and stay alone in frame. During setup, we save a face print locally on your first drive and check it on future drives. Video saves without audio after calibration.</p>
         </div>
         <label class="form-field" id="personalCameraField" {% if monitoring %}hidden{% endif %}>Camera number
           <input id="personalCamera" type="number" min="0" step="1" required value="{{ default_camera }}">
@@ -178,6 +179,10 @@
             <h3>Live view <small id="driverFps" title="Frames processed per second"></small></h3>
             <strong id="recordingStatus" hidden>Recording video</strong>
           </div>
+          <dl class="guide-grid">
+            <div><dt>Face verification</dt><dd id="faceVerification" aria-live="polite">Checking…</dd></div>
+            <div><dt>Sound alerts</dt><dd id="soundMode">Starting…</dd></div>
+          </dl>
           <div id="readiness" hidden>
             <dl class="guide-grid">
               {% for key, label in [('face','Face and eyes'), ('lighting','Lighting'), ('position','Position')] %}

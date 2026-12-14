@@ -7,6 +7,11 @@
 .staff-totals [data-total=active] strong,.staff-driver b { color:var(--success,#00705f); }
 .staff-totals [data-total=flagged] strong,.staff-driver[data-high=true] b { color:var(--danger,#c0154a); }
 .staff-note { margin:12px 0 0; }
+.review-examples { margin:20px 0 0; }
+.review-examples > div { display:grid; grid-template-columns: minmax(0, 11rem) 1fr; gap:6px 16px; padding:16px 0; border-top:1px solid var(--line); }
+.review-examples dt { font-weight:600; }
+.review-examples dd { margin:0; color:var(--muted); line-height:1.5; }
+@media (max-width:600px) { .review-examples > div { grid-template-columns:1fr; } }
 .staff-empty { padding:24px 12px; text-align:center; color:var(--muted); }
 .staff-driver,.activity-item { width:100%; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 10px; margin-top:10px; align-items:center; overflow-wrap:anywhere; }
 .staff-driver strong { font:600 18px var(--display); }

@@ -403,7 +403,7 @@ class WebSessionController:
             drive.worker.stop()
 
     def command(self, action, label="", owner=None, sid=None):
-        keys = {"recalibrate": ord("c"), "toggle_audio": ord("m")}
+        keys = {"recalibrate": ord("c"), "toggle_audio": ord("m"), "speech_failed": ord("v")}
         if action == "true_label":
             if label not in TRUE_LABELS:
                 raise ValueError("Choose a valid true label.")
@@ -661,10 +661,11 @@ def create_app(worker_factory, defaults=None, initial_video="", data_dir=None):
         try:
             data = request.get_json(silent=True)
             if personal_owner() is not None:
-                if not isinstance(data, dict) or set(data) - {"driver", "camera", "guided"} or (
+                if not isinstance(data, dict) or set(data) - {"driver", "camera", "guided", "voice"} or (
                         "driver" in data and data["driver"] != g.account["driver"]):
                     abort(403)
                 guided = data.get("guided") is True
+                voice = data.get("voice") is True
                 data = {"driver": g.account["driver"], "camera": data.get("camera", defaults.get("camera", 0)),
                         "objects": defaults.get("objects", True), "audio": defaults.get("audio", True)}
             settings = _validated_settings(data)
@@ -672,6 +673,8 @@ def create_app(worker_factory, defaults=None, initial_video="", data_dir=None):
                 abort(403)
             if personal_owner() is not None:
                 settings["record_video"] = True
+                settings["verify_identity"] = True
+                settings["voice"] = voice
                 settings["guided"] = guided
             state = controller.start(settings, personal_owner())
         except ValueError as exc:
@@ -696,7 +699,7 @@ def create_app(worker_factory, defaults=None, initial_video="", data_dir=None):
         if not isinstance(data, dict):
             return jsonify(error="Command must be provided as JSON."), 400
         try:
-            if personal_owner() is not None and data.get("action") not in ("recalibrate", "toggle_audio"):
+            if personal_owner() is not None and data.get("action") not in ("recalibrate", "toggle_audio", "speech_failed"):
                 abort(403)
             controller.command(data.get("action", ""), data.get("label", ""), personal_owner(),
                                request.args.get("session"))

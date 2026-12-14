@@ -39,7 +39,7 @@ def test_admin_dashboard(tmp_path):
     app, admin = demo(tmp_path)
     response = admin.get("/admin")
     assert response.status_code == 200
-    for label in ("Admin overview", "Behavior distribution", "Safety leaderboard", "Compare participants",
+    for label in ("Admin overview", "Risky behavior distribution", "Safety leaderboard", "Compare participants",
                   "Export data", "Maya Ali", "Search accounts"):
         assert label in response.text
     assert "password_hash" not in response.text

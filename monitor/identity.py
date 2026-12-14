@@ -75,6 +75,28 @@ class FaceBook:
             book[driver] = entry
             self._save(book)
 
+    def verify_or_enroll(self, driver, samples):
+        """Only compare with this account. Never update a saved print on mismatch."""
+        result = dict(driver=driver, status="no_face", score=0.0)
+        if len(samples) < MIN_SAMPLES:
+            return result
+        probe = unit(np.mean(samples, axis=0))
+        if not all(cosine(sample, probe) >= MATCH_THRESHOLD for sample in samples):
+            return result
+        with _file_lock:
+            book = self._load()
+            if driver not in book:
+                book[driver] = dict(samples=[unit(s).round(5).tolist() for s in samples],
+                                    updated=datetime.now().strftime("%Y-%m-%d %H:%M"))
+                self._save(book)
+                return dict(result, status="enrolled")
+            saved = book[driver]["samples"]
+            if not saved:
+                return dict(result, status="unavailable")
+            score = cosine(probe, np.mean(saved, axis=0))
+            return dict(result, status="verified" if score >= MATCH_THRESHOLD else "mismatch",
+                        score=round(score, 3))
+
     def delete(self, driver):
         with _file_lock:
             book = self._load()
@@ -111,10 +133,9 @@ class FaceIdentifier:
         h, w = frame.shape[:2]
         self.detector.setInputSize((w, h))
         _, faces = self.detector.detect(frame)
-        if faces is None or len(faces) == 0:
+        if faces is None or len(faces) != 1:
             return None
-        largest = max(faces, key=lambda f: f[2] * f[3])  # the driver is the biggest face
-        return unit(self.recognizer.feature(self.recognizer.alignCrop(frame, largest)))
+        return unit(self.recognizer.feature(self.recognizer.alignCrop(frame, faces[0])))
 
 
 def ensure_models(models_dir):
@@ -165,3 +186,48 @@ class DriverCheck:
                 return {"driver": name, "status": "recognized", "score": round(score, 3)}
             return {"driver": typed_driver, "status": "unknown", "score": round(score, 3)}
         return {"driver": typed_driver, "status": "off", "score": 0.0}
+
+
+class AccountCheck:
+    """Sample only during setup. At most one clean frame in flight, no backlog."""
+
+    def __init__(self, identifier):
+        from concurrent.futures import ThreadPoolExecutor
+        self.identifier = identifier
+        self.pool = ThreadPoolExecutor(max_workers=1)
+        self.pending = None
+        self.samples = []
+        self.next_sample = 0
+        self.failed = False
+
+    def _collect(self):
+        if self.pending is not None:
+            try:
+                sample = self.pending.result()
+                if sample is not None:
+                    self.samples.append(sample)
+            except Exception as exc:
+                print(f"Face check unavailable: {exc}")
+                self.failed = True
+            self.pending = None
+
+    def add(self, frame, t):
+        if t < self.next_sample or (self.pending and not self.pending.done()):
+            return
+        self._collect()
+        if not self.failed and len(self.samples) < 8:
+            self.pending = self.pool.submit(self.identifier.face_print, frame.copy())
+            self.next_sample = t + 0.35
+
+    def close(self):
+        self.pool.shutdown(wait=True)
+
+    def decide(self, book, driver):
+        self.close()
+        self._collect()
+        if not self.failed:
+            try:
+                return book.verify_or_enroll(driver, self.samples)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                print(f"Cannot check saved face: {exc}")
+        return dict(driver=driver, status="unavailable", score=0.0)

@@ -753,3 +753,8 @@ html:has(.chart-viewer[open]) { overflow:hidden; }
 .risk-number[data-risk-band="High"] { color:var(--score-high) !important; fill:var(--score-high) !important; }
 .risk-number { font-variant-numeric:tabular-nums; }
 .chart-tooltip { --score-low:#7fde9c; --score-medium:#e7cb67; --score-high:#ff9eaa; }
+
+[data-verification="verified"] { color:var(--success, #00705f); }
+[data-verification="mismatch"] { color:var(--danger, #c0154a); }
+.driver-card[data-status="verified"] .driver-avatar { background:var(--teal-soft); color:var(--success, #00705f); }
+.driver-card[data-status="mismatch"] .driver-avatar { background:var(--rose-soft); color:var(--danger, #c0154a); }

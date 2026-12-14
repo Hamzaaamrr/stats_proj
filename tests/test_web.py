@@ -418,7 +418,8 @@ def test_self_registration_is_personal_and_cannot_claim_history(tmp_path):
     assert visitor.get("/").location == "/user"
     assert visitor.get("/admin").status_code == 403
     page = visitor.get("/user").data
-    assert b"Driver D-" in page and b"S01" not in page and b"S02" not in page
+    assert b"Test Driver" in page and b"&#34;D-" in page
+    assert b"S01" not in page and b"S02" not in page
     visitor.post("/api/logout")
     assert visitor.post("/api/register", json=account).status_code == 409
     assert visitor.post("/api/login", json=account).status_code == 200
@@ -436,7 +437,8 @@ def test_personal_monitoring_is_owned_by_the_starting_account(client):
     assert b"Start monitoring" in first.get("/user").data
     for changes in [{"driver": "D01"}, {"recognize_face": True}, {"video_upload": "x"}]:
         assert first.post("/api/start", json=changes).status_code == 403
-    assert first.post("/api/start", json={}).status_code == 202
+    assert first.post("/api/start", json={"voice": True}).status_code == 202
+    assert workers[0].settings["verify_identity"] and workers[0].settings["voice"]
     assert workers[0].settings["driver"] == "D00"
     assert not workers[0].settings["recognize_face"]
     assert b"Stop monitoring" in first.get("/user").data
@@ -476,6 +478,8 @@ def test_personal_recording_playback_and_deletion(tmp_path, monkeypatch, count):
     monkeypatch.setattr(main, "ensure_face_model", lambda *_: None)
     monkeypatch.setattr(main, "FaceAnalyzer", lambda *_: face)
     monkeypatch.setattr(main, "FrameSource", lambda *_: camera)
+    monkeypatch.setattr("monitor.identity.ensure_models", lambda *_: None)
+    monkeypatch.setattr("monitor.identity.FaceIdentifier", lambda *_: Mock())
     app = create_app(lambda settings: main.MonitorWorker(config, settings),
                      {"objects": False, "audio": False}, data_dir=tmp_path)
     admin = app.test_client()
@@ -555,7 +559,8 @@ def test_staff_to_user_allocates_id_and_preserves_disabled_state(client):
     assert visitor.post("/api/login", json=login).status_code == 401
     assert admin.post("/api/accounts/2/toggle").status_code == 200
     assert visitor.post("/api/login", json=login).status_code == 200
-    assert b"Driver D-" in visitor.get("/user").data
+    page = visitor.get("/user").data
+    assert b"Test Driver" in page and b"&#34;D-" in page
 
 
 class PreviewWorker(FakeWorker):

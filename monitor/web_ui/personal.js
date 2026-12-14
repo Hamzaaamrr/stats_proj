@@ -16,6 +16,9 @@
   const state = document.querySelector("#driveState");
   const message = document.querySelector("#driveMessage");
   const error = document.querySelector("#driveError");
+  for (const label of document.querySelectorAll("[data-verification]")) {
+    label.textContent = verificationLabel(label.dataset.verification);
+  }
   let running = toggle.dataset.running === "yes";
   const camera = document.querySelector("#personalCamera");
   let selected = "";
@@ -47,6 +50,7 @@
     toggle.classList.toggle("button-stop", active);
     preview.hidden = !active;
     if (!active) {
+      driveSpeech.stop();
       feed.removeAttribute("src");
       feed.hidden = true;
       hint.hidden = false;
@@ -56,6 +60,15 @@
 
   function updateGuide(metrics) {
     const checks = metrics.checks;
+    const face = document.querySelector("#faceVerification");
+    const status = metrics.driver_status || "checking";
+    face.textContent = verificationLabel(status);
+    face.dataset.verification = status;
+    document.querySelector("#soundMode").textContent = metrics.audio_enabled === false
+      ? "Muted" : metrics.voice_alerts == null ? "Starting…" : metrics.voice_alerts ? "Voice" : "Beeps";
+    driveSpeech.warn(metrics.behavior, metrics, () => {
+      request("command", {action: "speech_failed"}).catch(showError);
+    });
     document.querySelector("#driverFps").textContent = metrics.fps > 0 ? Math.round(metrics.fps) + " FPS" : "";
     document.querySelector("#readiness").hidden = !checks;
     document.querySelector("#liveDrive").hidden = metrics.samples == null;
@@ -124,12 +137,13 @@
     error.hidden = true;
     try {
       if (running) {
+        driveSpeech.stop();
         await request("stop", {});
         message.textContent = "Saving your drive…";
       } else {
         if (!camera.reportValidity()) return;
         location.hash = "#monitoring";
-        selected = (await request("start", {camera: camera.valueAsNumber, guided: true})).session_id;
+        selected = (await request("start", {camera: camera.valueAsNumber, guided: true, voice: driveSpeech.supported})).session_id;
         controls(true);
       }
     } catch (err) {

@@ -21,6 +21,24 @@
     </section>
   </div>
 </section>
+<section class="page" data-page="review" aria-labelledby="aiReviewTitle" hidden>
+  <div class="page-head">
+    <div class="page-intro">
+      <h2 id="aiReviewTitle">AI review · Coming soon</h2>
+      <p>For now, only staff can mark sessions as reviewed. This preview uses fictional examples.</p>
+    </div>
+    <a class="button button-primary" href="#/sessions">Review sessions manually</a>
+  </div>
+  <section class="detail-card">
+    <h3>How automatic review would work</h3>
+    <p class="staff-note">AI would compare each detected behavior with the corresponding video clip. Once every detection is confirmed or ruled out, it would automatically mark the session as reviewed.</p>
+    <dl class="review-examples">
+      <div><dt>Confirmed</dt><dd>The camera flagged phone use. The clip shows the driver holding a phone.</dd></div>
+      <div><dt>False alarm</dt><dd>The camera flagged drowsiness. The clip shows a brief blink.</dd></div>
+      <div><dt>Needs staff review</dt><dd>The driver’s face is obscured or the recording is missing. The session stays pending.</dd></div>
+    </dl>
+  </section>
+</section>
 <section class="page" data-page="grid" hidden>
   <div class="page-head"><div class="page-intro"><h2>Camera grid · Coming soon</h2><p>Multi-camera viewing is planned. Use Live monitoring to switch between individual sessions.</p></div>
   <a class="button button-primary" href="#/live">Open live monitoring</a></div>

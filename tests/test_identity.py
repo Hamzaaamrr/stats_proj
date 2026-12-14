@@ -95,3 +95,37 @@ def test_check_only_samples_every_nth_frame():
     for _ in range(9):
         check.add(None)
     assert len(check.samples) == 3
+
+
+def test_personal_check_is_account_scoped_and_never_overwrites(tmp_path):
+    from monitor.identity import AccountCheck
+    book = FaceBook(tmp_path)
+    book.add("other", [BOB] * 4)
+    assert book.verify_or_enroll("own", [ALICE] * 2)["status"] == "no_face"
+    assert book.verify_or_enroll("own", [ALICE] * 4)["status"] == "enrolled"
+    saved = (tmp_path / "driver_faces.json").read_bytes()
+    assert book.verify_or_enroll("own", [ALICE] * 3)["status"] == "verified"
+    check = AccountCheck(FakeIdentifier([BOB] * 3))
+    for t in range(3):
+        check.add(np.zeros((8, 8, 3)), t)
+        check.pending.result(timeout=2)
+    result = check.decide(book, "own")
+    assert result["driver"] == "own" and result["status"] == "mismatch"
+    assert (tmp_path / "driver_faces.json").read_bytes() == saved
+
+
+def test_session_upgrade_preserves_existing_rows(tmp_path):
+    import csv
+    from monitor.logger import SessionLogger, SESSION_FIELDS
+    path = tmp_path / "sessions.csv"
+    with path.open("w", newline="") as output:
+        writer = csv.DictWriter(output, SESSION_FIELDS[:-1])
+        writer.writeheader()
+        writer.writerow(dict(Session_ID="S01", Notes="old, notes"))
+    log = SessionLogger(tmp_path, "S02", "own")
+    log.log_session(30, dict(Verification="verified"))
+    log.close()
+    with path.open(newline="") as source:
+        old, new = csv.DictReader(source)
+    assert old["Notes"] == "old, notes" and old["Verification"] == ""
+    assert new["Verification"] == "verified"

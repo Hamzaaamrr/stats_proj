@@ -241,7 +241,7 @@ class MonitorWorker:
                 hands = None
 
             identifier = None
-            if self.settings.get("recognize_face") or self.settings.get("register_face"):
+            if any(self.settings.get(k) for k in ("verify_identity", "recognize_face", "register_face")):
                 self._set_message("Loading face recognition model...")
                 try:
                     from monitor.identity import FaceIdentifier, ensure_models
@@ -274,6 +274,7 @@ class MonitorWorker:
                 camera_position=self.settings["camera_position"],
                 glasses=self.settings["glasses"],
                 notes="",
+                verify_identity=bool(self.settings.get("verify_identity")),
                 recognize_face=bool(self.settings.get("recognize_face")),
                 register_face=bool(self.settings.get("register_face")),
             )
@@ -376,7 +377,9 @@ class Runner:
         # Face recognition (optional): decides who is driving during the first calibration.
         self.identifier = identifier
         self.driver_check = None
-        self.driver_status = {"driver": args.driver, "status": "typed", "score": 0.0}
+        self.verify_identity = getattr(args, "verify_identity", False)
+        self.driver_status = {"driver": args.driver, "score": 0.0,
+                              "status": "unavailable" if self.verify_identity else "typed"}
         self.session_id = session_id
         self.face_analyzer, self.detector, self.alerts = face_analyzer, detector, alerts
         # Webcam: YOLO runs on its own thread so it never slows the camera loop.
@@ -428,8 +431,10 @@ class Runner:
         self.calib = None
         # Only the first calibration picks the driver; recalibrating mid-drive keeps them.
         if getattr(self, "identifier", None) is not None and self.logger is None:
-            from monitor.identity import DriverCheck
-            self.driver_check = DriverCheck(self.identifier)
+            from monitor.identity import AccountCheck, DriverCheck
+            if self.verify_identity and self.driver_check is not None:
+                self.driver_check.close()
+            self.driver_check = (AccountCheck if self.verify_identity else DriverCheck)(self.identifier)
             self.driver_status = {"driver": self.args.driver, "status": "checking", "score": 0.0}
 
     def finish_calibration(self, t):
@@ -439,13 +444,16 @@ class Runner:
         self.state = StateMachine(self.cfg["state"]["hold_seconds"])
         if getattr(self, "driver_check", None) is not None:
             from monitor.identity import FaceBook
-            result = self.driver_check.decide(
-                FaceBook(self.cfg["logging"]["data_dir"]), self.args.driver,
-                recognize=getattr(self.args, "recognize_face", False),
-                register=getattr(self.args, "register_face", False))
+            book = FaceBook(self.cfg["logging"]["data_dir"])
+            if self.verify_identity:
+                result = self.driver_check.decide(book, self.args.driver)
+            else:
+                result = self.driver_check.decide(
+                    book, self.args.driver, recognize=getattr(self.args, "recognize_face", False),
+                    register=getattr(self.args, "register_face", False))
+                self.args.driver = result["driver"]
             self.driver_check = None
             self.driver_status = result
-            self.args.driver = result["driver"]  # the session is saved under this driver
             print(f"Driver check: {result['status']} -> {result['driver']} (score {result['score']})")
         if self.logger is None:
             self.t0 = t
@@ -473,8 +481,6 @@ class Runner:
         ear = face.ear if face else None
 
         if self.calib is None:
-            if self.driver_check is not None:
-                self.driver_check.add(frame)  # before drawing, so the face print sees a clean frame
             if self.guided:
                 checks = camera_checks(frame, face, pose)
                 self.metrics["checks"] = checks
@@ -482,6 +488,13 @@ class Runner:
                 calibrated = self.calibrator.observe(t, checks, ear, pose)
             else:
                 calibrated = self.calibrator.add(t, ear, pose)
+            if self.driver_check is not None:
+                if not self.verify_identity:
+                    self.driver_check.add(frame)
+                elif self.guided and all(value == "Ready" for value in checks.values()):
+                    self.driver_check.add(frame, t)
+                elif not self.guided and face is not None:
+                    self.driver_check.add(frame, t)
             draw_face(frame, face, False)
             self.metrics.update({
                 "behavior": "Calibrating",
@@ -628,6 +641,7 @@ class Runner:
         metrics["true_label"] = self.true_label
         status = getattr(self, "driver_status", None) or {"driver": self.args.driver, "status": "typed", "score": 0.0}
         metrics["driver"] = status["driver"]
+        metrics["account_check"] = getattr(self, "verify_identity", False)
         metrics["driver_status"] = status["status"]
         metrics["driver_score"] = status["score"]
         return metrics
@@ -637,6 +651,8 @@ class Runner:
             print("Recalibrating...")
             self._close_event()
             self.start_calibration()
+        elif key == ord("v"):
+            self.alerts.voice = False
         elif key == ord("m"):
             self.alerts.audio = not self.alerts.audio
         elif self.args.test_mode and ord("0") <= key <= ord("5"):
@@ -662,6 +678,9 @@ class Runner:
         self._last_wall = now
 
     def finish(self):
+        if getattr(self, "verify_identity", False) and self.driver_check is not None:
+            self.driver_check.close()
+            self.driver_status["status"] = "no_face"
         if getattr(self, "background", None) is not None:
             self.background.close()
         if getattr(self, "hand_background", None) is not None:
@@ -677,6 +696,7 @@ class Runner:
         self.logger.log_session(self.last_t, {
             "Lighting": a.lighting, "Camera_Position": a.camera_position, "Glasses": a.glasses,
             "Test_Mode": int(a.test_mode), "Source": os.path.basename(a.video) if a.video else "webcam",
+            "Verification": self.driver_status["status"] if getattr(self, "verify_identity", False) else "",
             "Calibrated": int(bool(c.get("ok"))), "EAR_Baseline": c.get("ear_baseline"),
             "EAR_Threshold": c.get("ear_threshold"), "Yaw_Baseline": c.get("yaw0"),
             "Pitch_Baseline": c.get("pitch0"), "Notes": a.notes})

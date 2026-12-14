@@ -102,6 +102,7 @@
         <span class="review-action">{{ 'Report & video' if drive.has_video else 'Review' }}</span>
       </span>
     </summary>
+    <p>Face verification · <strong data-verification="{{ drive.Verification|default('') }}">Not checked</strong></p>
     {% if drive.report %}
     {% set report = drive.report %}
     <section class="session-report" aria-label="Drive report for {{ drive.Session_ID }}">

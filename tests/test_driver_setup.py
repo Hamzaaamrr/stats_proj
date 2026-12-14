@@ -59,7 +59,10 @@ def test_guided_drive_calibrates_then_scores(tmp_path, monkeypatch):
     analyzer.process.return_value = None
     monkeypatch.setattr(main, "draw_face", lambda *args: None)
     monkeypatch.setattr(main, "pose_from_matrix", lambda *args: (0, 0, 0))
-    runner = main.Runner(cfg, args, "S01", analyzer, None, AlertManager(audio=False))
+    args.verify_identity = True
+    identifier = Mock()
+    identifier.face_print.return_value = np.ones(128) / np.sqrt(128)
+    runner = main.Runner(cfg, args, "S01", analyzer, None, AlertManager(audio=False), identifier)
     frame = np.full((240, 320, 3), 120, np.uint8)
     runner.step(frame.copy(), 0)
     runner.step(frame.copy(), 9)
@@ -68,11 +71,16 @@ def test_guided_drive_calibrates_then_scores(tmp_path, monkeypatch):
                                                      matrix=True, landmarks=None)
     for i in range(11):
         runner.step(frame.copy(), 10 + i / 2)
+        if runner.driver_check and runner.driver_check.pending:
+            runner.driver_check.pending.result(timeout=2)
     assert runner.calib["ok"]
     for i in range(60):
         runner.step(frame.copy(), 15.1 + i)
     live = runner.snapshot()
     assert live["samples"] == 60
+    assert live["driver_status"] == "enrolled" and live["driver"] == "D01"
+    assert identifier.face_print.call_count <= 8
     runner.finish()
     drives, stats = dashboard(SessionHistory(tmp_path), "D01", 1)
+    assert drives["items"][0]["Verification"] == "enrolled"
     assert live["live_safety"] == drives["items"][0]["safety"]
